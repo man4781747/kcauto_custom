@@ -1,0 +1,16 @@
+{
+  "name": "poi-plugin-remote-view",
+  "version": "0.1.0",
+  "description": "Stream the KanColle screen over HTTP (MJPEG) and accept mouse input from a browser",
+  "main": "index.js",
+  "keywords": [
+    "poi-plugin"
+  ],
+  "license": "Apache-2.0",
+  "poiPlugin": {
+    "name": "Remote View",
+    "description": "Stream the game screen to a browser and send mouse input back",
+    "icon": "fa/desktop",
+    "priority": 99
+  }
+}
