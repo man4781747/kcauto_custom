@@ -66,6 +66,19 @@ def parse_composition(composition: str) -> list:
     return slots
 
 
+def income_per_hour(exp_data: dict) -> float:
+    """Resources (fuel + ammo + steel + bauxite) the expedition brings per hour.
+
+    Used to decide which expedition gets the sparkled ships first when there are
+    not enough for all of them: great success adds a share of these resources, so
+    the expedition that brings more per hour gains more from it.
+    """
+    if not exp_data or not exp_data.get("time"):
+        return 0.0
+    total = sum(exp_data.get(key, 0) or 0 for key in ("fuel", "ammo", "steel", "baux"))
+    return total * 60.0 / exp_data["time"]
+
+
 def supply_cost(ship) -> int:
     """What the ship costs to resupply after the expedition."""
     return (ship.fuel_max or 0) + (ship.ammo_max or 0)
