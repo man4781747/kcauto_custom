@@ -204,12 +204,22 @@ class InteractionBackend:
             self._clear_park()
             self.park_pending = region
             self.park_stats["requested"] += 1
+            # Keep the wait the real move had (PoiDriver.hover sleeps once):
+            # callers such as combat _select_normal_map -> _begin_sortie's
+            # click_existing rely on it to let the screen change. Only the
+            # mouse movement itself is saved.
+            self._hover_wait()
             return
         if x is None or y is None:
             x, y = self._pick_point(region)
         self._clear_park()
         self._move(region, x, y, pressed=None if cp.is_park_region(region)
                    else cp.rect_of(region))
+
+    def _hover_wait(self):
+        sleep = getattr(self.owner, "sleep", None)
+        if sleep is not None:
+            sleep()
 
     def _clear_park(self):
         """Drop a pending parking request that never had to move."""
