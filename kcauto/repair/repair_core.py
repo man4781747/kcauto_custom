@@ -60,12 +60,21 @@ class RepairAction(object):
     DOCK = "dock"  # put a ship into an empty dock
     DOCK_BUCKET = "dock_bucket"  # use a bucket on a dock already repairing
 
-    def __init__(self, kind, ship, context, use_bucket=False, dock_id=None):
+    def __init__(self, kind, ship, context, use_bucket=False, dock_id=None, reason=""):
         self.kind = kind
         self.ship = ship  # Ship for DOCK, production_id for DOCK_BUCKET
         self.context = context
         self.use_bucket = use_bucket
         self.dock_id = dock_id
+        self.reason = reason  # why a bucket is used or not, for the log
+
+    def describe(self, name=None):
+        """One line for the log: ship, context, repair time, bucket and why."""
+        if self.kind == self.DOCK_BUCKET:
+            return f"bucket on dock {self.dock_id} ({name or self.ship}): {self.reason}"
+        repair_time = KCTime.timedelta_to_str(self.ship.repair_time_delta)
+        bucket = "bucket" if self.use_bucket else "no bucket"
+        return f"{self.ship.name} ({self.context}, {repair_time}): {bucket}, {self.reason}"
 
     def __repr__(self):
         name = getattr(self.ship, "name", self.ship)
@@ -333,7 +342,24 @@ class RepairCore(object):
 
             can_bucket = buckets > threshold
             repair_time = ship.repair_time_delta
-            use_bucket = can_bucket and self._wants_bucket(ship, context)
+            wants_bucket = self._wants_bucket(ship, context)
+            use_bucket = can_bucket and wants_bucket
+            # the rule that asks for the bucket (or the closest one when none)
+            if context == self.CONTEXT_EXPEDITION and (
+                repair_time > self._expedition_bucket_limit
+                or self._expedition_bucket_limit <= self._repair_timelimit
+            ):
+                limit = self._expedition_bucket_limit
+                limit_name = "expedition limit"
+            else:
+                limit = self._repair_timelimit
+                limit_name = "time limit"
+            if use_bucket:
+                reason = f"over the {limit_name} {KCTime.timedelta_to_str(limit)}"
+            elif wants_bucket:
+                reason = f"over the {limit_name} but {buckets} buckets <= reserve {threshold}"
+            else:
+                reason = f"within the {limit_name} {KCTime.timedelta_to_str(limit)}"
 
             if (
                 not use_bucket
@@ -357,8 +383,11 @@ class RepairCore(object):
                 and all(repair_time >= left for _, left in busy.values())
             ):
                 use_bucket = True
+                reason = "last free dock and the longest repair: keeps one dock free"
 
-            actions.append(RepairAction(RepairAction.DOCK, ship, context, use_bucket))
+            actions.append(
+                RepairAction(RepairAction.DOCK, ship, context, use_bucket, reason=reason)
+            )
             if use_bucket:
                 buckets -= 1
                 continue  # the dock is free again at once
@@ -376,6 +405,10 @@ class RepairCore(object):
                             self.CONTEXT_KEEP_FREE,
                             True,
                             dock_id,
+                            reason=(
+                                "docks full, longest left "
+                                f"{KCTime.timedelta_to_str(left)}: keeps one dock free"
+                            ),
                         )
                     )
                     del busy[dock_id]
@@ -485,6 +518,12 @@ class RepairCore(object):
             Log.log_debug_1("No ships to repair.")
             return 0
         Log.log_debug_1(f"Repair plan: {actions}")
+        for action in actions:
+            name = None
+            if action.kind == RepairAction.DOCK_BUCKET:
+                ship = shp.ships.ship_pool.get(action.ship)
+                name = ship.name if ship is not None else None
+            Log.log_msg(f"Repair plan: {action.describe(name)}")
 
         unload = [a.ship for a in actions if self._needs_unload(a)]
         if unload:

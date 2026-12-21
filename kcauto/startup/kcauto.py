@@ -532,7 +532,13 @@ class Kcauto(object):
             pvp_temp = pvp.pvp.enabled
             pvp.pvp.enabled = False
 
-        if rep.repair.can_conduct_repairs:
+        can_conduct_repairs = rep.repair.can_conduct_repairs
+        if passive_only == True:
+            # keep the log quiet only for the check that runs every loop; a
+            # passive repair that does happen is logged like any other
+            Log.enabled = log_temp
+
+        if can_conduct_repairs:
             rep.repair.repair_ships()
             self.handle_back_to_home(back_to_home)
             if not back_to_home:
@@ -545,7 +551,6 @@ class Kcauto(object):
             # restore combat and pvp module status
             com.combat.enabled = combat_temp
             pvp.pvp.enabled = pvp_temp
-            Log.enabled = log_temp
 
     def _run_fleetswitch_logic(self, context):
 
