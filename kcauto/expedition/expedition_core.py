@@ -321,8 +321,20 @@ class ExpeditionCore(CoreBase):
         planned_ships = {}
 
         for fleet_id in to_send:
-            expedition = choice(cfg.config.expedition.expeditions_for_fleet(fleet_id))
-            self.great_success_exp_for_fleet[fleet_id] = expedition
+            self.great_success_exp_for_fleet[fleet_id] = choice(
+                cfg.config.expedition.expeditions_for_fleet(fleet_id)
+            )
+
+        # when sparkled ships run short, the expedition that brings the most
+        # resources per hour picks first (user decision)
+        def income(fleet_id):
+            exp = self.great_success_exp_for_fleet[fleet_id]
+            return gs.income_per_hour(self.get_expedition_static_data(exp))
+
+        to_send.sort(key=income, reverse=True)
+
+        for fleet_id in to_send:
+            expedition = self.great_success_exp_for_fleet[fleet_id]
             plan = self._plan_great_success_fleet(
                 fleet_id, expedition, active_fleets[fleet_id], free_pool, taken_ids
             )
