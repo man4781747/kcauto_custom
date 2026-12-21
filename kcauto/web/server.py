@@ -9,6 +9,10 @@ HTTP API (all JSON):
   GET  /api/log?after=SEQ     buffered log lines after SEQ
   POST /api/start             body (optional): {"debug": bool}
   POST /api/stop | /api/restart | /api/pause | /api/resume | /api/enter
+  GET  /api/config            schema + current values + issues (see ``config_api.py``)
+  POST /api/config/preview    body {"ops": [[key, value], ...]}: the result, nothing saved
+  PUT  /api/config            body {"ops", "version", "confirm_danger"?, "apply"?}: save;
+                              with apply, also start kcauto (restart it when running)
   WS   /ws                    {"type": "hello"} with the log backlog, then "log" / "process" events
 
 When a token is set, every request needs it: ``Authorization: Bearer <token>``, the
@@ -41,6 +45,8 @@ from fastapi import (
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from cui.runner import LOG_SYSTEM, Runner, RunState
+
+from .config_api import ConfigError, ConfigService, language, schema_info
 
 LOG_BUFFER_LINES = 5000
 CLIENT_QUEUE_SIZE = 2000
@@ -107,9 +113,12 @@ class Controller:
         config_name: str,
         debug: bool = False,
         runner: Optional[Runner] = None,
+        config: Optional[ConfigService] = None,
     ) -> None:
         self.cwd = cwd
         self.config_name = config_name
+        self.config = config
+        self.config_lock = asyncio.Lock()
         self.log = LogBuffer()
         self.hub = Hub()
         self.runner = runner or Runner(cwd=cwd, config_name=config_name, debug=debug)
@@ -173,6 +182,12 @@ class Controller:
             "external": live and pid != self.runner.pid,
         }
 
+    async def restart(self) -> dict[str, Any]:
+        if self.runner.is_alive:
+            await self.runner.stop()
+            self.system_log("kcauto restarting")
+        return await self.start()
+
     async def start(self, debug: Optional[bool] = None) -> dict[str, Any]:
         if self.runner.is_alive:
             raise HTTPException(409, "kcauto is already running")
@@ -222,6 +237,10 @@ def create_app(
 
     app = FastAPI(title="kcauto_custom", lifespan=lifespan)
     app.state.controller = controller
+
+    @app.exception_handler(ConfigError)
+    async def config_error(request: Request, exc: ConfigError):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
     def token_ok(headers, cookies, query) -> bool:
         if not token:
@@ -274,10 +293,54 @@ def create_app(
 
     @app.post("/api/restart")
     async def restart():
-        if controller.runner.is_alive:
-            await controller.runner.stop()
-            controller.system_log("kcauto restarting")
-        return await controller.start()
+        return await controller.restart()
+
+    def config_service() -> ConfigService:
+        if controller.config is None:
+            raise HTTPException(404, "config editing is not enabled")
+        return controller.config
+
+    # ?lang=zh (default) or en: labels, help and validation messages
+    @app.get("/api/config")
+    async def get_config(lang: Optional[str] = None):
+        service = config_service()
+        with language(lang):
+            return {"schema": schema_info(), **service.get()}
+
+    @app.post("/api/config/preview")
+    async def preview_config(body: dict = Body(...), lang: Optional[str] = None):
+        service = config_service()
+        with language(lang):
+            return service.preview(body.get("ops", []))
+
+    @app.put("/api/config")
+    async def put_config(body: dict = Body(...), lang: Optional[str] = None):
+        service = config_service()
+        confirm = body.get("confirm_danger", False)
+        apply = body.get("apply", False)
+        if not isinstance(confirm, bool) or not isinstance(apply, bool):
+            raise HTTPException(422, "confirm_danger and apply must be bools")
+        async with controller.config_lock:
+            with language(lang):
+                result = service.save(
+                    body.get("ops", []),
+                    base_version=body.get("version"),
+                    confirm_danger=confirm,
+                )
+        if result["saved"]:
+            controller.system_log(f"Config saved: {service.config_path.name}")
+        result["applied"] = False
+        if apply:
+            if controller.read_snapshot()["external"]:
+                result["apply_error"] = "external"
+            else:
+                try:
+                    await controller.restart()
+                    result["applied"] = True
+                except HTTPException as exc:
+                    result["apply_error"] = exc.detail
+        result["process"] = controller.process_info()
+        return result
 
     @app.post("/api/pause")
     async def pause():

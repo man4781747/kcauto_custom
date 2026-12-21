@@ -1,4 +1,4 @@
-"""Usage: python kcauto/kcauto_web.py [--host HOST] [--port PORT] [--config PATH] [--token TOKEN] [--autostart] [--debug-output]
+"""Usage: python kcauto/kcauto_web.py [--host HOST] [--port PORT] [--config PATH] [--template PATH] [--token TOKEN] [--autostart] [--debug-output]
 
 Run from the kcauto_custom project root, like the CUI: kcauto is started from the current
 working directory (``./bin/kcauto_custom/kcauto_custom`` or ``python kcauto``) with
@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 DEFAULT_CONFIG = "configs/config_cui.json"
+DEFAULT_TEMPLATE = "template/configs/config_cui.json"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 
@@ -44,6 +45,11 @@ def main(argv: list[str] | None = None) -> int:
         help=f"config file path (default {DEFAULT_CONFIG}); kcauto gets --cfg <its name>",
     )
     parser.add_argument(
+        "--template",
+        default=DEFAULT_TEMPLATE,
+        help=f"template used for keys missing from the config (default {DEFAULT_TEMPLATE})",
+    )
+    parser.add_argument(
         "--token",
         default=os.environ.get("KCAUTO_WEB_TOKEN"),
         help="access token (or KCAUTO_WEB_TOKEN); generated when the host is not loopback",
@@ -61,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         import uvicorn
 
+        from .config_api import ConfigService
         from .server import Controller, create_app
     except ImportError as exc:
         print(
@@ -80,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         cwd=os.getcwd(),
         config_name=Path(args.config).stem,
         debug=args.debug_output,
+        config=ConfigService(args.config, args.template),
     )
     app = create_app(controller, token=token, autostart=args.autostart)
     print(f"kcauto_custom web UI: {url}", flush=True)
