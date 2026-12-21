@@ -52,13 +52,25 @@ python -m PyInstaller -F --clean $SRC_CUI -p ../../kcauto/ -p $PYTHON_SITE_PACKA
 	--collect-all textual
 
 # ---------------------------------------------------------
-# 3. Clean up temporary files
+# 3. Build web UI launcher (single file, placed in root directory)
+# ---------------------------------------------------------
+SRC_WEB="../../kcauto/kcauto_web.py"
+rm -f "${ROOT_PATH}kcauto_web"
+
+echo "Building Launcher: kcauto_web..."
+# web/static (index.html) is read relative to the web package, so it goes to the "web" folder inside the bundle
+python -m PyInstaller -F --clean $SRC_WEB -p ../../kcauto/ -p $PYTHON_SITE_PACKAGE --distpath $ROOT_PATH --name "kcauto_web" \
+	--add-data "../../kcauto/web/static:web/static"
+
+# ---------------------------------------------------------
+# 4. Clean up temporary files
 # ---------------------------------------------------------
 echo "Cleaning up temporary files..."
 rm -rf ./dist
 rm -rf ./build
 rm -f ./__main__.spec
 rm -f ./kcauto_cui.spec
+rm -f ./kcauto_web.spec
 
 # Deactivate the virtual environment
 deactivate
@@ -68,4 +80,5 @@ echo "======================================================"
 echo "Build Complete!"
 echo "Root Directory:"
 echo " - kcauto_cui     (Launcher/Console)"
+echo " - kcauto_web     (Web UI, http://127.0.0.1:8765/)"
 echo "======================================================"

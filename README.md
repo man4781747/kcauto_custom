@@ -40,6 +40,7 @@ This tool is designed to help users automate repetitive tasks such as Expedition
 
 * Executable file &mdash; No more Python struggle
 * CUI(Character User Interface) for daily use cases
+* Web UI &mdash; watch what kcauto is doing and what comes next, start/stop it and edit the config in a browser (see [Web UI](#web-ui))
 * Akashi repair Module &mdash; Repair ships with akashi
 * Factory Module &mdash; Runs daily develop and ship building 
 * Noro6 support &mdash; Plan your fleet and equipment setup in Noro6, kcauto_custom runs it for you
@@ -48,6 +49,38 @@ This tool is designed to help users automate repetitive tasks such as Expedition
 * Expedition mode: Auto &mdash; Self balance expedition with auto ship switch
 * Support for 7-4, events
 * Bug fix(Fleet Switcher Module, interaction_mode, quest handling, LBAS Module etc.)
+
+### Web UI
+
+A browser dashboard that runs next to the CUI (both can be used, the CUI is not replaced).
+
+* **Monitor** &mdash; the current phase, an "up next" timeline with countdowns (expedition returns, sorties, docks, scheduler rules), fleets, stats/resources and a live log
+* **Control** &mdash; start, stop, restart, pause and resume kcauto
+* **Config** &mdash; edit `configs/config_cui.json` with the same validation as the CUI. Saving while kcauto runs is picked up on its next loop for combat, expedition, PvP, quest and scheduler settings; other settings need a restart ("Save and restart")
+* The interface is in Chinese by default, with a 中 / EN switch
+
+Start it from the kcauto_custom folder:
+
+```
+./kcauto_web                       # packaged (kcauto_web.exe on Windows)
+uv run python kcauto/kcauto_web.py # from source
+```
+
+Then open http://127.0.0.1:8765/ . Like the CUI, it starts kcauto with `--cli --cfg <config name>` (`bin/kcauto_custom/kcauto_custom` when it exists, otherwise `python kcauto`).
+
+Options:
+
+| Option | Default | |
+|---|---|---|
+| `--host` | `127.0.0.1` | Address to listen on |
+| `--port` | `8765` | Port to listen on |
+| `--config` | `configs/config_cui.json` | Config file to edit and run |
+| `--template` | `template/configs/config_cui.json` | Template used for keys missing from the config |
+| `--token` | `KCAUTO_WEB_TOKEN` | Access token. When `--host` is not a loopback address and no token is given, one is generated and printed in the URL |
+| `--autostart` | off | Start kcauto right away |
+| `--debug-output` | off | Start kcauto with `--debug-output` |
+
+> Anyone who can reach the web UI can control your game account. Keep the default `127.0.0.1` unless you know what you are doing, and never expose it without a token.
 
 ---
 
