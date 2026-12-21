@@ -107,10 +107,12 @@ class RepairCore(object):
     CONTEXT_SPARKLE = "sparkle"
     CONTEXT_KEEP_FREE = "keep_free"
 
-    # not captured yet: the bucket button of a dock that is repairing, and
-    # the confirm button of its dialog
+    # the bucket button of a dock that is repairing (right half), and the
+    # confirm button of its dialog: the same "hai" button as the dialog
+    # that starts a repair, and it only shows right after that click
     DOCK_BUCKET_ASSET = "repair|dock_bucket.png"
-    DOCK_BUCKET_CONFIRM_ASSET = "repair|dock_bucket_confirm.png"
+    DOCK_BUCKET_CONFIRM_ASSET = "repair|repair_confirm_2.png"
+    DOCK_BUCKET_TRIES = 8  # about 8 s for the dock animation to end
 
     def __init__(self):
         self.docks = []
@@ -615,10 +617,16 @@ class RepairCore(object):
         target = [i for i, dock in enumerate(repairing) if dock.dock_id == action.dock_id]
         if not target:
             return False
-        buttons = sorted(
-            kca_u.kca.find_all("left", self.DOCK_BUCKET_ASSET),
-            key=lambda match: match.y,
-        )
+        # the dock crane swings over the button for a few seconds after a
+        # ship goes in: look again until every repairing dock shows one
+        buttons = []
+        for _ in range(self.DOCK_BUCKET_TRIES):
+            buttons = self._one_match_per_row(
+                kca_u.kca.find_all("right", self.DOCK_BUCKET_ASSET)
+            )
+            if len(buttons) == len(repairing):
+                break
+            kca_u.kca.sleep(1)
         if len(buttons) != len(repairing):
             Log.log_warn(
                 f"Found {len(buttons)} dock bucket buttons for {len(repairing)} "
@@ -645,6 +653,19 @@ class RepairCore(object):
         sts.stats.repair.buckets_used += 1
         self._spend_bucket()
         return True
+
+    @staticmethod
+    def _one_match_per_row(matches):
+        """find_all gives every position over the similarity, so one button
+        shows up several times a few pixels apart. Keep the best match of
+        each group, top to bottom (docks are stacked vertically)."""
+        rows = []
+        for match in sorted(matches, key=lambda m: m.y):
+            if rows and match.y - rows[-1][0].y < max(match.h // 2, 1):
+                rows[-1].append(match)
+            else:
+                rows.append([match])
+        return [max(row, key=lambda m: m.similarity) for row in rows]
 
     @property
     def _local_ships_sorted_by_repair(self):
