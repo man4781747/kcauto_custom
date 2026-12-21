@@ -1118,15 +1118,21 @@ class FleetSwitcherCore(object):
 
         The menu has no asset of its own, so it is watched through an entry
         far from the clicked one (the clicked entry glows and pops out its
-        detail list while hovered). The game shows page 1 after a pick.
+        detail list while hovered). [全装備] is confirmed by its header
+        asset instead, as before. The game shows page 1 after a pick.
 
         Returns:
-            bool: True once the menu closed on the pick (for [全装備] also
-                its header showed); False if the menu did not open or close.
+            bool: True once the pick took (the menu closed on it, or for
+                [全装備] its header showed); False if the menu did not open
+                or the pick did not take.
         """
         kca = kca_u.kca
+        all_header = ("upper_right", "shipswitcher|equipment_sort_all.png")
         probe = f"equipment_filter_{key - 6 if key >= 8 else key + 6}"
 
+        # a list just opened may still be drawing: let it settle, or its
+        # last changes pass for the menu opening
+        kca.wait_region_stable(probe, timeout=2)
         before = kca.snapshot(probe)
         kca.click_existing("upper_right", "shipswitcher|equipment_sort_arrow.png")
         if not kca.wait_region_change(probe, before, timeout=3, raise_on_fail=False):
@@ -1135,16 +1141,16 @@ class FleetSwitcherCore(object):
 
         opened = kca.snapshot(probe)
         kca.click(f"equipment_filter_{key}")
-        closed = kca.wait_region_change(probe, opened, timeout=3, raise_on_fail=False)
+        if key == equ.equipment.FILTER_ALL:
+            took = kca.wait_any([all_header], timeout=3, raise_on_fail=False) is not None
+        else:
+            took = kca.wait_region_change(
+                probe, opened, timeout=3, raise_on_fail=False
+            )
         kca.r["top"].hover()
-        if not closed:
+        if not took:
             Log.log_warn(f"The equipment sort menu did not close on entry {key}.")
             return False
-
-        if key == equ.equipment.FILTER_ALL:
-            return bool(
-                kca.exists("upper_right", "shipswitcher|equipment_sort_all.png")
-            )
         return True
 
     def _select_filtered_equipment_row(self, row_idx, list_length) -> bool:
