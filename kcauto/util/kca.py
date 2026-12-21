@@ -6,7 +6,7 @@ import glob
 from datetime import datetime, timedelta
 from util.pyvisauto import Region, FindFailed, ImageMatch
 from random import randint, uniform
-from time import sleep
+from time import sleep, monotonic
 
 from quest.quest import Quest
 import api.api_core as api
@@ -41,6 +41,11 @@ from util.interaction_backend import InteractionBackend
 
 import asyncio
 from pyppeteer import connect
+
+
+def api_mod_update(targets, timeout):
+    """update_from_api for helpers whose own parameter is named api."""
+    return api.api.update_from_api(set(targets), timeout=timeout) or {}
 
 
 class Kca(object):
@@ -471,6 +476,290 @@ class Kca(object):
         r.SCAN_RATE = 0.5  # slow down SCAN_RATE to 0.5 for lower CPU usage
         match = r.wait(self._create_asset_path(asset), wait, similarity)
         self.click(match)
+
+    # -- click, then confirm the screen moved on ------------------------------
+    #
+    # A condition is either a (region, asset) pair, true while the asset is on
+    # screen, or a no-argument callable returning a bool. Every helper below
+    # polls (CONFIRM_SCAN_RATE apart) instead of sleeping a fixed time, and has
+    # a timeout. On timeout they raise FindFailed so callers keep their
+    # existing error handling, unless raise_on_fail=False is passed.
+
+    CONFIRM_SCAN_RATE = 0.15
+
+    def _condition_met(self, condition, similarity=DEFAULT):
+        if callable(condition):
+            return bool(condition())
+        region, asset = condition
+        return self.exists(region, asset, similarity)
+
+    @staticmethod
+    def _as_conditions(conditions):
+        if conditions is None:
+            return []
+        if callable(conditions) or (
+            isinstance(conditions, tuple)
+            and len(conditions) == 2
+            and isinstance(conditions[1], str)
+        ):
+            return [conditions]
+        return list(conditions)
+
+    def poll_until(self, predicate, timeout, scan_rate=None):
+        """Call predicate until it returns True or timeout seconds pass.
+
+        Returns:
+            bool: True if predicate succeeded, False on timeout.
+        """
+        scan_rate = self.CONFIRM_SCAN_RATE if scan_rate is None else scan_rate
+        end = monotonic() + timeout
+        while True:
+            if predicate():
+                return True
+            if monotonic() >= end:
+                return False
+            sleep(scan_rate)
+
+    def wait_any(self, conditions, timeout=10, similarity=DEFAULT, raise_on_fail=True):
+        """Wait until any of the conditions holds.
+
+        Args:
+            conditions: a condition or list of conditions (see above).
+            timeout (float): seconds to wait.
+
+        Raises:
+            FindFailed: none held within timeout (unless raise_on_fail=False).
+
+        Returns:
+            int | None: index of the first condition that held; None on
+                timeout when raise_on_fail is False.
+        """
+        conditions = self._as_conditions(conditions)
+        hit = []
+
+        def check():
+            for i, condition in enumerate(conditions):
+                if self._condition_met(condition, similarity):
+                    hit.append(i)
+                    return True
+            return False
+
+        if self.poll_until(check, timeout):
+            return hit[0]
+        if raise_on_fail:
+            raise FindFailed(f"None of {conditions} appeared within {timeout}s.")
+        return None
+
+    def wait_gone(self, region, asset, timeout=10, similarity=DEFAULT, raise_on_fail=True):
+        """Wait until asset is no longer in region, polling quickly.
+
+        Returns:
+            bool: True once gone; False on timeout with raise_on_fail=False.
+        """
+        if self.poll_until(lambda: not self.exists(region, asset, similarity), timeout):
+            return True
+        if raise_on_fail:
+            raise FindFailed(f"{asset} still in {region} after {timeout}s.")
+        return False
+
+    def click_and_wait(
+        self,
+        region,
+        expect=None,
+        vanish=None,
+        api=None,
+        timeout=10,
+        retries=1,
+        pad=(0, 0, 0, 0),
+        similarity=DEFAULT,
+        raise_on_fail=True,
+    ):
+        """Click region, then poll until the screen shows the click landed.
+
+        Success needs every given check: an expect condition holds (any one
+        of them when a list is given) and the vanish condition no longer
+        holds. With api, the click is followed by update_from_api(api) and is
+        never repeated, since the game already acted on it; without api, a
+        click that shows no effect within timeout is repeated up to retries
+        more times.
+
+        Args:
+            region (Region, Match, str): what to click.
+            expect: condition(s) that should appear after the click.
+            vanish: condition that should go away after the click; usually
+                the clicked button itself.
+            api (set[KCSAPIEnum]): APIs the click should trigger.
+            timeout (float): seconds to wait after each click.
+            retries (int): extra clicks allowed when nothing happened.
+
+        Raises:
+            FindFailed: the screen never moved on (unless raise_on_fail=False).
+
+        Returns:
+            int | bool: index of the expect condition that held, True when
+                only vanish/api was checked, False on failure with
+                raise_on_fail=False.
+        """
+        expects = self._as_conditions(expect)
+        vanishes = self._as_conditions(vanish)
+        if not expects and not vanishes and not api:
+            raise TypeError("click_and_wait needs expect, vanish or api.")
+        hit = []
+
+        def landed():
+            for condition in vanishes:
+                if self._condition_met(condition, similarity):
+                    return False
+            if not expects:
+                return True
+            for i, condition in enumerate(expects):
+                if self._condition_met(condition, similarity):
+                    hit.append(i)
+                    return True
+            return False
+
+        attempts = 1 if api else 1 + max(0, retries)
+        for attempt in range(attempts):
+            self.click(region, pad=pad)
+            if api:
+                received = api_mod_update(api, timeout)
+                missing = [a for a in api if a.name not in received]
+                if missing:
+                    Log.log_debug_1(f"click_and_wait: no API {missing} after click.")
+                    break
+            if self.poll_until(landed, timeout):
+                return hit[0] if hit else True
+            if attempt + 1 < attempts:
+                Log.log_debug_1(
+                    f"click_and_wait: {region} showed no effect, clicking again."
+                )
+
+        if raise_on_fail:
+            raise FindFailed(
+                f"Clicked {region} but screen did not reach "
+                f"expect={expects} vanish={vanishes} api={api}."
+            )
+        return False
+
+    def click_until(
+        self,
+        region,
+        condition,
+        per_try_wait=2,
+        max_tries=5,
+        pad=(0, 0, 0, 0),
+        similarity=DEFAULT,
+        raise_on_fail=True,
+    ):
+        """Click region until condition holds; replaces
+        'while not exists(...): click(...); sleep(...)' loops.
+
+        The condition is checked first, so nothing is clicked when it already
+        holds. region may be a callable returning what to click (for buttons
+        that have to be found again each try).
+
+        Raises:
+            FindFailed: condition still false after max_tries clicks (unless
+                raise_on_fail=False).
+
+        Returns:
+            bool: True when the condition holds, False on failure with
+                raise_on_fail=False.
+        """
+        if self._condition_met(condition, similarity):
+            return True
+        for _ in range(max_tries):
+            target = region() if callable(region) else region
+            if target is not None:
+                self.click(target, pad=pad)
+            if self.poll_until(
+                lambda: self._condition_met(condition, similarity), per_try_wait
+            ):
+                return True
+        if raise_on_fail:
+            raise FindFailed(
+                f"{condition} not reached after clicking {region} {max_tries} times."
+            )
+        return False
+
+    # Screen-diff checks, for clicks whose result has no asset of its own
+    # (a list moving to another page, for one).
+
+    CHANGE_PIXEL_DELTA = 25
+
+    def snapshot(self, region, ignore=()):
+        """Grayscale numpy copy of region, for wait_region_change().
+
+        Args:
+            ignore: regions (game coordinates) blanked out of the copy, such
+                as the button just clicked, whose hover glow is no sign that
+                anything happened.
+        """
+        r = coordinate_system.coor.get_region(region)
+        gray = cv2.cvtColor(np.array(r.capture()), cv2.COLOR_RGB2GRAY)
+        for blank in ignore:
+            x0 = max(0, int(blank.x - r.x))
+            y0 = max(0, int(blank.y - r.y))
+            x1 = min(gray.shape[1], int(blank.x + blank.w - r.x))
+            y1 = min(gray.shape[0], int(blank.y + blank.h - r.y))
+            if x0 < x1 and y0 < y1:
+                gray[y0:y1, x0:x1] = 0
+        return gray
+
+    @classmethod
+    def changed_ratio(cls, before, after):
+        """Share of pixels that differ noticeably between two snapshots."""
+        if before is None or after is None or before.shape != after.shape:
+            return 1.0
+        diff = cv2.absdiff(before, after)
+        return float(np.count_nonzero(diff > cls.CHANGE_PIXEL_DELTA)) / diff.size
+
+    def wait_region_change(
+        self, region, before, timeout=5, min_ratio=0.003, settle=True,
+        raise_on_fail=True, ignore=(),
+    ):
+        """Wait until region differs from the before snapshot, then (with
+        settle) until it stops changing, so the next step sees the finished
+        screen.
+
+        Returns:
+            bool: True when it changed; False on timeout with
+                raise_on_fail=False.
+        """
+        latest = []
+
+        def changed():
+            now = self.snapshot(region, ignore)
+            latest[:] = [now]
+            return self.changed_ratio(before, now) >= min_ratio
+
+        if not self.poll_until(changed, timeout):
+            if raise_on_fail:
+                raise FindFailed(f"{region} did not change within {timeout}s.")
+            return False
+        if settle:
+            self.wait_region_stable(region, timeout=2, last=latest[0], ignore=ignore)
+        return True
+
+    def wait_region_stable(
+        self, region, timeout=2, max_ratio=0.001, last=None, ignore=()
+    ):
+        """Wait until two snapshots in a row of region match (animations
+        done). Gives up quietly after timeout.
+
+        Returns:
+            bool: True once stable, False on timeout.
+        """
+        prev = [self.snapshot(region, ignore) if last is None else last]
+
+        def stable():
+            sleep(self.CONFIRM_SCAN_RATE)
+            now = self.snapshot(region, ignore)
+            same = self.changed_ratio(prev[0], now) <= max_ratio
+            prev[0] = now
+            return same
+
+        return self.poll_until(stable, timeout, scan_rate=0)
 
     def drag(self, start_region, end_region, pad=(0, 0, 0, 0)):
         """Helper method that clicks a passed in region. The pad parameter

@@ -6,7 +6,7 @@ reads no config, no rules, and does nothing after the clicks (the caller refresh
 Working out which clicks are needed to reach a target fleet is fleet_switcher's job.
 """
 
-from util.pyvisauto import Region
+from util.pyvisauto import Region, FindFailed
 
 import fleet.fleet_core as flt
 
@@ -56,10 +56,8 @@ class ShipSwitcherCore(object):
             self._select_remove_button()
         else:
             ship_idx = self._get_ship_list_index(ship)
-            kca_u.kca.sleep(1)
             self._reset_shiplist()
             self.select_replacement_row(ship_idx, ship)
-            kca_u.kca.sleep(1)
             if not self._switch_ship():
                 return False
         return True
@@ -78,30 +76,46 @@ class ShipSwitcherCore(object):
 
         Log.log_debug_1(f"Selecting switch button for slot {slot_id}.")
 
+        kca = kca_u.kca
+        button = "shipswitcher|shiplist_button.png"
+
         if slot_id == 7:
-            next_region = Region(668, 650, 32, 32)
-            kca_u.kca.click(next_region)
+            # the next arrow scrolls the slots so slot 7 sits where slot 5 was
+            panel = Region(550, 295, 513 + 125, 2 * 168 + 55)
+            before = kca.snapshot(panel)
+            kca.click(Region(668, 650, 32, 32))
+            if not kca.wait_region_change(panel, before, timeout=5, raise_on_fail=False):
+                Log.log_warn("Slot panel did not scroll to the reinforcement slot.")
             slot_id = 5
+        else:
+            # The flagship slot always has a change button: once it shows,
+            # the fleet panel is drawn and an absent button means there is
+            # really none for slot_id.
+            kca.poll_until(
+                lambda: kca.exists(self._slot_button_region(1), button), 5
+            )
 
+        slot_button_region = self._slot_button_region(slot_id)
+        try:
+            match = kca.find(slot_button_region, button)
+        except FindFailed:
+            return False
+
+        # the list slides in over the button
+        kca.click_and_wait(match, vanish=(slot_button_region, button), timeout=10)
+        kca.r["top"].hover()
+
+        return True
+
+    @staticmethod
+    def _slot_button_region(slot_id):
         zero_idx = slot_id - 1
-
-        slot_button_region = Region(
+        return Region(
             550 + ((zero_idx % 2) * 513),
             295 + ((zero_idx // 2) * 168),
             125,
             55,
         )
-        if kca_u.kca.exists(slot_button_region, "shipswitcher|shiplist_button.png"):
-            kca_u.kca.click_existing(
-                slot_button_region, "shipswitcher|shiplist_button.png"
-            )
-        else:
-            return False
-
-        kca_u.kca.wait_vanish(slot_button_region, "shipswitcher|shiplist_button.png")
-        kca_u.kca.r["top"].hover()
-
-        return True
 
     def _select_remove_button(self):
         slot_button_region = Region(1100, 650, 100, 50)
@@ -113,23 +127,48 @@ class ShipSwitcherCore(object):
         )
         kca_u.kca.r["top"].hover()
 
+    SHIPLIST_SORTS = ("level", "class", "new")
+
+    def _current_shiplist_sort(self):
+        """Sort shown by the ship list ('level', 'class', 'new'), or None."""
+        for i, name in enumerate(self.SHIPLIST_SORTS):
+            if kca_u.kca.exists(
+                "upper_right", f"shipswitcher|shiplist_sort_{name}.png", cached=i > 0
+            ):
+                return name
+        return None
+
     def _reset_shiplist(self):
-        if not kca_u.kca.exists(
-            "upper_right", "shipswitcher|shiplist_quick_tab_all.png", EXACT
-        ):
-            kca_u.kca.click_existing(
-                "upper_right",
-                "shipswitcher|shiplist_quick_tab_none.png",
-                NEAR_EXACT,
-                cached=True,
-            )
-        while not kca_u.kca.exists(
-            "upper_right", "shipswitcher|shiplist_sort_level.png"
-        ):
-            kca_u.kca.click_existing(
+        """Show all ships sorted by level; waits for the list to open first."""
+        kca = kca_u.kca
+        tab_all = "shipswitcher|shiplist_quick_tab_all.png"
+        tab_none = "shipswitcher|shiplist_quick_tab_none.png"
+        kca.wait_any([("upper_right", tab_all), ("upper_right", tab_none)], timeout=10)
+
+        if not kca.exists("upper_right", tab_all, EXACT):
+            try:
+                match = kca.find("upper_right", tab_none, NEAR_EXACT, cached=True)
+                if not kca.click_and_wait(
+                    match,
+                    expect=lambda: kca.exists("upper_right", tab_all, EXACT),
+                    timeout=3,
+                    raise_on_fail=False,
+                ):
+                    Log.log_warn("Ship list 'all' tab did not light up.")
+            except FindFailed:
+                pass
+
+        # The arrow steps through the sorts one per click; wait for each
+        # step to show before clicking again so it cannot overshoot.
+        for _ in range(len(self.SHIPLIST_SORTS) + 1):
+            current = self._current_shiplist_sort()
+            if current == "level":
+                return
+            kca.click_existing(
                 "upper_right", "shipswitcher|shiplist_sort_arrow.png", cached=True
             )
-            kca_u.kca.sleep(0.1)
+            kca.poll_until(lambda: self._current_shiplist_sort() != current, 2)
+        raise FindFailed("Ship list did not switch to level sort.")
 
     def select_replacement_row(self, row_idx, ship: Ship = None, mode=SHIP_MODE):
         target_page = (row_idx // 10) + 1
@@ -192,7 +231,9 @@ class ShipSwitcherCore(object):
 
             row_region = Region(187, 201 + (row_idx % 10 * 45), 260, 37)
 
-        kca_u.kca.sleep(0.5)
+        if mode != self.SHIP_MODE:
+            # SHIP_MODE callers waited for the list in _reset_shiplist
+            kca_u.kca.sleep(0.5)
 
         nav.navigate_list.to_page(
             tot_pages, self.current_page, target_page, offset_mode
@@ -210,38 +251,31 @@ class ShipSwitcherCore(object):
             kca_u.kca.wait("lower_right", "shipswitcher|shiplist_shipswitch_button.png")
 
     def _switch_ship(self):
+        kca = kca_u.kca
+        unable = "shipswitcher|shiplist_shipswitch_button_unable.png"
+        switch = "shipswitcher|shiplist_shipswitch_button.png"
 
-        retry = 0
+        found = kca.wait_any(
+            [("lower_right", unable), ("lower_right", switch)],
+            timeout=5,
+            similarity=NEAR_EXACT,
+            raise_on_fail=False,
+        )
+        if found is None:
+            Log.log_warn("Switch button not found after retries.")
+            return False
+        if found == 0:
+            Log.log_warn("Could not switch to selected ship.")
+            return False
 
-        while retry < 5:
-            if kca_u.kca.exists(
-                "lower_right",
-                "shipswitcher|shiplist_shipswitch_button_unable.png",
-                similarity=NEAR_EXACT,
-            ):
-                Log.log_warn("Could not switch to selected ship.")
-                return False
-            elif kca_u.kca.exists(
-                "lower_right",
-                "shipswitcher|shiplist_shipswitch_button.png",
-                cached=True,
-                similarity=NEAR_EXACT,
-            ):
-                kca_u.kca.click_existing(
-                    "lower_right",
-                    "shipswitcher|shiplist_shipswitch_button.png",
-                    cached=True,
-                    similarity=NEAR_EXACT,
-                )
-                kca_u.kca.r["top"].hover()
-                kca_u.kca.wait("right", "shipswitcher|shiplist_button.png")
-                return True
-            else:
-                kca_u.kca.sleep(1)
-                retry += 1
-
-        Log.log_warn("Switch button not found after retries.")
-        return False
+        match = kca.find("lower_right", switch, NEAR_EXACT, cached=True)
+        # not repeated: a second click would land on the fleet screen
+        kca.click_and_wait(
+            match, expect=("right", "shipswitcher|shiplist_button.png"),
+            timeout=30, retries=0,
+        )
+        kca.r["top"].hover()
+        return True
 
     @property
     def _local_ships_sorted_by_levels(self) -> list[Ship]:

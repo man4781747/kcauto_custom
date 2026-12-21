@@ -33,6 +33,15 @@ class ResupplyCore(object):
         for fleet in fleets:
             Log.log_msg(f"Resupplying Fleet {fleet.fleet_id}.")
             fleet.select()
+            # the fleet's ships are listed once its resupply-all button shows
+            kca_u.kca.wait_any(
+                [
+                    ("upper_left", "resupply|resupply_all.png"),
+                    ("upper_left", "resupply|resupply_all_done.png"),
+                ],
+                timeout=5,
+                raise_on_fail=False,
+            )
             api_result = {}
             while KCSAPIEnum.RESUPPLY_ACTION.name not in api_result:
                 kca_u.kca.click_existing("upper_left", "resupply|resupply_all.png")
@@ -50,7 +59,12 @@ class ResupplyCore(object):
                 "lower_right", "resupply|expedition_resupply_fairy.png"
             )
             fleet.needs_resupply = False
-            kca_u.kca.sleep(0.5)
+            # resupplied when the dispatch button is back
+            kca_u.kca.wait_any(
+                ("lower_right", "expedition|expedition_dispatch.png"),
+                timeout=3,
+                raise_on_fail=False,
+            )
             sts.stats.resupply.provisional_resupplies_done += 1
             return True
         if self.exp_provisional_enabled is None:

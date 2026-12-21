@@ -1,4 +1,4 @@
-from util.pyvisauto import Region
+from util.pyvisauto import Region, FindFailed
 from random import choice
 import copy
 
@@ -1020,11 +1020,26 @@ class ExpeditionCore(CoreBase):
                         f"Specified expedition {expedition.expedition} is not unlocked."
                     )
 
+    @property
+    def _expedition_list_region(self):
+        return Region(190, 244, 520, self.NUM_VISIBLE_EXPEDITONS * 45)
+
     def _select_world(self, expedition: ExpeditionEnum):
-        kca_u.kca.click_existing("lower", f"expedition|e_world_{expedition.world}.png")
+        # No asset marks the active world tab, so watch the list instead: it
+        # redraws when the world changes. Already on that world nothing
+        # changes, hence the short timeout and no error.
+        kca = kca_u.kca
+        before = kca.snapshot(self._expedition_list_region)
+        if kca.click_existing("lower", f"expedition|e_world_{expedition.world}.png"):
+            if not kca.wait_region_change(
+                self._expedition_list_region, before, timeout=1.5, raise_on_fail=False
+            ):
+                Log.log_debug_1(
+                    f"Expedition list unchanged after world {expedition.world} tab "
+                    "(already on it?)."
+                )
 
     def _select_expedition(self, expedition: ExpeditionEnum):
-        kca_u.kca.sleep(0.1)
         expedition_list = self.available_expeditions_per_world[expedition.world]
         index = expedition_list.index(expedition)
         if index >= self.NUM_VISIBLE_EXPEDITONS:
@@ -1040,13 +1055,43 @@ class ExpeditionCore(CoreBase):
         expedition_list_region = Region(190, 244 + (true_index * 45), 520, 35)
         kca_u.kca.click(expedition_list_region)
         kca_u.kca.r["top"].hover()
-        kca_u.kca.sleep(0.5)
+
+    def _click_sortie_select(self, fleet: flt.Fleet):
+        """Click the select button of the expedition detail panel and wait
+        for the fleet select panel. False if there is no select button (the
+        expedition is already underway)."""
+        kca = kca_u.kca
+        try:
+            # the detail panel of the clicked row brings the button
+            match = kca.wait("lower_right", "global|sortie_select.png", 3)
+        except FindFailed:
+            return False
+        tab = f"fleet|fleet_{fleet.fleet_id}"
+        kca.click_and_wait(
+            match,
+            expect=[("top_submenu", f"{tab}.png"), ("top_submenu", f"{tab}_active.png")],
+            timeout=5,
+            # never clicked twice: the dispatch button of the fleet panel
+            # sits where the select button was
+            retries=0,
+        )
+        return True
 
     def _dispatch_expedition(self, fleet: flt.Fleet, expedition: ExpeditionEnum):
-        if kca_u.kca.click_existing("lower_right", "global|sortie_select.png"):
-            kca_u.kca.sleep(1)  # wait for fleet select panel anime to finish
+        kca = kca_u.kca
+        if self._click_sortie_select(fleet):
+            kca.wait_region_stable("top_submenu", timeout=2)  # panel slide-in
             fleet.select()
-            kca_u.kca.r["top"].hover()
+            kca.r["top"].hover()
+            # fleet panel drawn: dispatch button, or the resupply fairy
+            kca.wait_any(
+                [
+                    ("lower_right", "expedition|expedition_dispatch.png"),
+                    ("lower_right", "resupply|expedition_resupply_fairy.png"),
+                ],
+                timeout=3,
+                raise_on_fail=False,
+            )
 
             if fleet.needs_resupply and res.resupply.exp_provisional_enabled in (
                 True,

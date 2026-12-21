@@ -1026,11 +1026,24 @@ class FleetSwitcherCore(object):
                 )
 
             for slot in range(fleet.ships[i].equipment_count):
-                kca_u.kca.click(str(slot + 1) + "_slot_equipment")
+                # the equipment list is open once its sort arrow shows; a
+                # click that opened nothing is repeated once
+                kca_u.kca.click_and_wait(
+                    str(slot + 1) + "_slot_equipment",
+                    expect=("upper_right", "shipswitcher|equipment_sort_arrow.png"),
+                    timeout=8,
+                    retries=1,
+                )
 
                 if first_load:
+                    # the sort menu has no asset of its own: wait for its
+                    # "all" entry to be drawn before clicking it
+                    before = kca_u.kca.snapshot("equipment_sort_all")
                     kca_u.kca.click_existing(
                         "upper_right", "shipswitcher|equipment_sort_arrow.png"
+                    )
+                    kca_u.kca.wait_region_change(
+                        "equipment_sort_all", before, timeout=3, raise_on_fail=False
                     )
                     kca_u.kca.click("equipment_sort_all")
                     first_load = False
