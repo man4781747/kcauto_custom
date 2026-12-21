@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from util.pyvisauto import Region
 from sys import exit
-from random import randrange
+from random import randrange, sample
 from typing import Optional
 
 import api.api_core as api
@@ -909,18 +909,25 @@ class FleetSwitcherCore(object):
             click_ship_in_equipment_page(ship_position)
 
         if load_random:
-            # unload a ship to update equipment list; the game keeps the
-            # last list filter, which may list fewer than 10 items
+            # unload a ship to update equipment list. The game keeps the
+            # last list filter: a category may list fewer than 10 items and
+            # [全装備] also lists greyed items the ship cannot take, whose row
+            # opens no change button. "All equippable" lists neither.
             self._open_slot_equipment_list(0)
-            if not kca_u.kca.exists(
-                "upper_right", "shipswitcher|equipment_sort_all.png"
+            if not self._select_equipment_filter(
+                equ.equipment.FILTER_ALL_EQUIPPABLE
             ):
-                self._select_equipment_filter(equ.equipment.FILTER_ALL)
+                Log.log_warn("Could not pick all equippable equipment.")
             ssw.ship_switcher.reset_page()
 
-            ssw.ship_switcher.select_replacement_row(
-                row_idx=randrange(10), mode=ssw.ship_switcher.EQUIPMENT_MODE
-            )
+            # a row that opens no change button is not retried: try another
+            for row_idx in sample(range(10), 4):
+                if self._select_filtered_equipment_row(row_idx, 10):
+                    break
+            else:
+                kca_u.kca.wait(
+                    "lower_right", "shipswitcher|shiplist_shipswitch_button.png", 5
+                )
 
             kca_u.kca.click_existing(
                 "lower_right", "shipswitcher|shiplist_shipswitch_button.png"
