@@ -35,6 +35,7 @@
   "expedition.fleet_4": [],
   "expedition.fleet_preset": null,
   "expedition.great_success_switch": false,
+  "expedition.return_lead_seconds": 30,
   "expedition.desire_oil": 350000,
   "expedition.desire_ammo": 350000,
   "expedition.desire_bauxite": 350000,

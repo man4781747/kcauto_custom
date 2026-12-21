@@ -12,6 +12,7 @@ class ConfigExpedition(ConfigBase):
     _fleet_4 = []
     _fleet_preset = None
     _great_success_switch = False
+    _return_lead_seconds = 30
 
     _desire_oil = 0
     _desire_ammo = 0
@@ -37,6 +38,7 @@ class ConfigExpedition(ConfigBase):
         self.fleet_4 = config.get("expedition.fleet_4", [])
         self.fleet_preset = config.get("expedition.fleet_preset", None)
         self.great_success_switch = config.get("expedition.great_success_switch", False)
+        self.return_lead_seconds = config.get("expedition.return_lead_seconds", 30)
         self.desire_oil = config.get("expedition.desire_oil", 350000)
         self.desire_ammo = config.get("expedition.desire_ammo", 350000)
         self.desire_bauxite = config.get("expedition.desire_bauxite", 350000)
@@ -161,6 +163,21 @@ class ConfigExpedition(ConfigBase):
                 "Specified value for great_success_switch is not a boolean."
             )
         self._great_success_switch = value
+
+    @property
+    def return_lead_seconds(self):
+        """Seconds before the API return time at which a fleet already
+        counts as returned (the game lets it be received early)."""
+        return self._return_lead_seconds
+
+    @return_lead_seconds.setter
+    def return_lead_seconds(self, value):
+        if type(value) is not int or not 0 <= value <= 120:
+            raise ValueError(
+                "Specified value for return_lead_seconds is not an integer "
+                "between 0 and 120."
+            )
+        self._return_lead_seconds = value
 
     @property
     def is_auto_mode(self):

@@ -7,6 +7,7 @@ from kca_enums.fleet_modes import FleetModeEnum, CombinedFleetModeEnum
 from kca_enums.fleet import FleetEnum
 from util.kc_time import KCTime
 from util.logger import Log
+import util.timing as tm
 from ships.equipment import Equipment as Equipment
 import copy
 
@@ -54,7 +55,19 @@ class FleetCore(object):
             at_base = fleet_data["api_mission"][0] == 0
             fleet._expedition_id = None if at_base else fleet_data["api_mission"][1]
             if at_base != fleet.at_base:
+                if at_base and fleet.at_base is False:
+                    tm.exp_received(fleet.fleet_id, fleet.return_time)
                 fleet.at_base = at_base
+            elif fleet_data["api_mission"][0] == 1 and fleet.has_returned:
+                # judged returned early (expedition.return_lead_seconds) but
+                # the game still has it out (state 1, not 2 = back, awaiting
+                # receipt): the next loop checks again
+                Log.log_msg(
+                    f"Fleet {fleet.fleet_id} not back yet (API return "
+                    f"{KCTime.datetime_to_str(fleet.return_time)}), "
+                    "checking again."
+                )
+                tm.exp_miss(fleet.fleet_id)
             return_time = KCTime.convert_epoch(fleet_data["api_mission"][2])
             if return_time != fleet.return_time:
                 fleet.return_time = fleet_data["api_mission"][2]

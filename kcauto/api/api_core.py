@@ -8,6 +8,7 @@ import os
 from datetime import datetime, timedelta
 
 import api.api_listener as api_listener
+import util.timing as tm
 import args.args_core as arg
 import combat.combat_core as com
 import combat.lbas_core as lbas
@@ -60,6 +61,9 @@ class ApiWrapper(object):
             del stack
         return "unknown"
 
+    @tm.timed("api", lambda a, k: {"targets": ",".join(sorted(
+        t.name for t in (a[1] if len(a) > 1 else k.get("target_apis", ()))))},
+        caller=True)
     def update_from_api(
         self,
         target_apis={KCSAPIEnum.ANY},

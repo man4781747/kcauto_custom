@@ -160,6 +160,10 @@ ZH_TW = {
             "help": "派出艦隊前，如果換上閃光（士氣高）的艦娘（含大發動艇）能提高大成功率，就自動換船；會選能達到最高成功率中最省的編成。只適用一般類型的遠征，auto "
             "模式下不使用。",
         },
+        "expedition.return_lead_seconds": {
+            "label": "提前判斷回港（秒）",
+            "help": "比 API 的回港時間提早幾秒就當作已回港，遊戲大約早 35 秒就能收。顯示的回港時間仍是 API 原值。填 0 等於舊行為。",
+        },
         "expedition.desire_oil": {"label": "燃料目標", "help": "遠征要維持的燃料量。"},
         "expedition.desire_ammo": {"label": "彈藥目標", "help": "遠征要維持的彈藥量。"},
         "expedition.desire_steel": {

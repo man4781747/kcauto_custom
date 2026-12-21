@@ -4,6 +4,7 @@ from random import randint, choice
 import nav.nodes as nodes
 import nav.page_path as page_path
 import util.kca as kca_u
+import util.timing as tm
 from util.logger import Log
 
 
@@ -14,6 +15,7 @@ class Navigate(object):
     """
 
     @classmethod
+    @tm.timed("nav", lambda a, k: {"to": a[1] if len(a) > 1 else k.get("destination")})
     def to(cls, destination, max_sidestep=1):
         """Method to call to detect the current location and move to the
         specified destination, with or without sidesteps.
@@ -59,6 +61,7 @@ class Navigate(object):
             if not current_location:
                 Log.log_error("Nav module could not figure out current location.")
                 raise FindFailed()
+            tm.note(**{"from": current_location.name})
 
             kca_u.kca.hover("top")
 
@@ -288,6 +291,7 @@ class NavigateList(object):
     }
 
     @classmethod
+    @tm.timed("page", lambda a, k: {"from": a[2], "to": a[3], "of": a[1]})
     def to_page(cls, page_count, current_page, target_page, op_mode=OP_MODE_SHIPCOMP):
         """Method that navigates the shiplist to the specified target page from
         the specified current page. Uses _change_page for navigation.

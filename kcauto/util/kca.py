@@ -39,6 +39,8 @@ from util.logger import Log
 from util.poi_client import PoiClientError
 from util.interaction_backend import InteractionBackend
 from util.activity_reporter import report_activity
+import util.timing as tm
+from util.timing import timed
 
 import asyncio
 from pyppeteer import connect
@@ -272,6 +274,7 @@ class Kca(object):
         return os.path.join(self.ASSETS_FOLDER, *asset_split)
 
     @report_activity("find")
+    @timed("find", tm.kca_label)
     def find(self, region, asset, similarity=DEFAULT, cached=False):
         """Wrapper method for finding an asset on-screen.
 
@@ -310,6 +313,7 @@ class Kca(object):
         return r.find_all(self._create_asset_path(asset), similarity, cached)
 
     @report_activity("exists")
+    @timed("exists", tm.kca_label)
     def exists(self, region, asset, similarity=DEFAULT, cached=False):
         """Wrapper method for reporting whether an asset exists on-screen.
 
@@ -329,6 +333,7 @@ class Kca(object):
         return r.exists(self._create_asset_path(asset), similarity, cached)
 
     @report_activity("wait")
+    @timed("wait", tm.kca_label)
     def wait(self, region, asset, wait=30, similarity=DEFAULT):
         """Wrapper method for waiting for an asset to exist on-screen.
 
@@ -348,6 +353,7 @@ class Kca(object):
         return r.wait(self._create_asset_path(asset), wait, similarity)
 
     @report_activity("wait_vanish")
+    @timed("wait_vanish", tm.kca_label)
     def wait_vanish(self, region, asset, wait=30, similiarity=DEFAULT):
         """Wrapper method for waiting for an asset to no longer exist
         on-screen.
@@ -367,6 +373,7 @@ class Kca(object):
         r.SCAN_RATE = 0.5  # slow down SCAN_RATE to 0.5 for lower CPU usage
         return r.wait_vanish(self._create_asset_path(asset), wait, similiarity)
 
+    @timed("hover", tm.region_label)
     def hover(self, region):
         """Helper method that hovers the mouse cursor over the defined region.
 
@@ -385,6 +392,7 @@ class Kca(object):
         self.sleep()
 
     @report_activity("click")
+    @timed("click", tm.region_label)
     def click(self, region, pad=(0, 0, 0, 0)):
         """Helper method that clicks a passed in region. The pad parameter
         allows for further tweaking of the valid click region.
@@ -438,6 +446,7 @@ class Kca(object):
 
         self.sleep()
 
+    @timed("click_existing", tm.kca_label)
     def click_existing(
         self, region, asset, similarity=DEFAULT, pad=(0, 0, 0, 0), cached=False
     ):
@@ -466,6 +475,7 @@ class Kca(object):
         except FindFailed:
             return False
 
+    @timed("wait_and_click", tm.kca_label)
     def wait_and_click(self, region, asset, wait=10, similarity=DEFAULT):
         """Helper method that waits for an asset match to show up in a region
         and then click it.
@@ -526,6 +536,7 @@ class Kca(object):
                 return False
             sleep(scan_rate)
 
+    @timed("wait_any", tm.conditions_label)
     def wait_any(self, conditions, timeout=10, similarity=DEFAULT, raise_on_fail=True):
         """Wait until any of the conditions holds.
 
@@ -556,6 +567,7 @@ class Kca(object):
             raise FindFailed(f"None of {conditions} appeared within {timeout}s.")
         return None
 
+    @timed("wait_gone", tm.kca_label)
     def wait_gone(self, region, asset, timeout=10, similarity=DEFAULT, raise_on_fail=True):
         """Wait until asset is no longer in region, polling quickly.
 
@@ -568,6 +580,7 @@ class Kca(object):
             raise FindFailed(f"{asset} still in {region} after {timeout}s.")
         return False
 
+    @timed("click_and_wait", tm.region_label)
     def click_and_wait(
         self,
         region,
@@ -647,6 +660,7 @@ class Kca(object):
             )
         return False
 
+    @timed("click_until", tm.region_label)
     def click_until(
         self,
         region,
@@ -720,6 +734,7 @@ class Kca(object):
         diff = cv2.absdiff(before, after)
         return float(np.count_nonzero(diff > cls.CHANGE_PIXEL_DELTA)) / diff.size
 
+    @timed("wait_region_change", tm.region_label)
     def wait_region_change(
         self, region, before, timeout=5, min_ratio=0.003, settle=True,
         raise_on_fail=True, ignore=(),
@@ -747,6 +762,7 @@ class Kca(object):
             self.wait_region_stable(region, timeout=2, last=latest[0], ignore=ignore)
         return True
 
+    @timed("wait_region_stable", tm.region_label)
     def wait_region_stable(
         self, region, timeout=2, max_ratio=0.001, last=None, ignore=()
     ):
@@ -768,6 +784,7 @@ class Kca(object):
         return self.poll_until(stable, timeout, scan_rate=0)
 
     @report_activity("drag")
+    @timed("drag", tm.region_label)
     def drag(self, start_region, end_region, pad=(0, 0, 0, 0)):
         """Helper method that clicks a passed in region. The pad parameter
         allows for further tweaking of the valid click region.
@@ -837,6 +854,7 @@ class Kca(object):
 
             cv2.imwrite(f"debug/{action.value}_{timestamp}.png", screen)
 
+    @timed("sleep", tm.sleep_label, caller=True)
     def sleep(self, base=None, flex=None):
         """Helper method for sleeping the script. Adds in random variance to
         the time slept. If no parameters are passed the sleep length will be

@@ -21,6 +21,7 @@ import stats.stats_core as sts
 import ships.ships_core as shp
 import ships.equipment_core as equ
 import util.kca as kca_u
+import util.timing as tm
 from util.timer import Timer
 from kca_enums.damage_states import DamageStateEnum
 from kca_enums.expeditions import ExpeditionEnum
@@ -925,6 +926,7 @@ class ExpeditionCore(CoreBase):
         for fleet in flt.fleets.expedition_fleets:
             if fleet.has_returned:
                 returned_fleets.append(fleet.fleet_id)
+                tm.exp_predicted(fleet.fleet_id, fleet.return_time)
 
         if len(returned_fleets) == 1:
             Log.log_msg(f"Fleet {returned_fleets[0]} has returned!")

@@ -569,6 +569,15 @@ _FIELDS: tuple[Field, ...] = (
         group="fleets",
     ),
     _int(
+        "expedition.return_lead_seconds",
+        30,
+        "Return lead time (seconds)",
+        "Treat an expedition fleet as returned this many seconds before the API return time; the game lets it be received about 35 seconds early. Displayed return times stay the API value. 0 = old behaviour.",
+        group="fleets",
+        min=0,
+        max=120,
+    ),
+    _int(
         "expedition.desire_oil",
         350000,
         "Fuel target",

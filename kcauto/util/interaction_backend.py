@@ -22,6 +22,7 @@ from abc import ABC, abstractmethod
 from kca_enums.interaction_modes import InteractionModeEnum
 from kca_enums.scroll_directions import ScrollDirectionEnum
 from util import cursor_policy as cp
+from util import timing as tm
 from util.pyvisauto import ImageMatch
 
 
@@ -199,6 +200,7 @@ class InteractionBackend:
             and cp.is_park_region(region)
         )
 
+    @tm.timed("hover", tm.region_label)
     def hover(self, region, x=None, y=None):
         if x is None and y is None and self.defers_hover(region):
             self._clear_park()
@@ -287,6 +289,8 @@ class InteractionBackend:
     def click(self, region, pad=(0, 0, 0, 0)):
         x, y = self._pick_point(region, pad)
         self._clear_park()
+        if tm.ENABLED:
+            tm.count_click()
         self.driver.click(region, x, y, pad)
         self._track(region, x, y, self._padded_rect(region, pad))
         if self.click_callback:

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import config.config_core as cfg
 import ships.ships_core as shp
@@ -211,9 +211,16 @@ class Fleet(object):
 
     @property
     def has_returned(self):
+        """True from expedition.return_lead_seconds before the API return
+        time: the game lets a fleet be received about 35 s early. return_time
+        itself (and everything that displays it) stays the API value."""
         if self.return_time is None:
             return False
-        return datetime.now() > self.return_time
+        try:
+            lead = cfg.config.expedition.return_lead_seconds
+        except AttributeError:
+            lead = 0
+        return datetime.now() > self.return_time - timedelta(seconds=lead)
 
     @property
     def combat_fleet_status(self):
