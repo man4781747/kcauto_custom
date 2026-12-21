@@ -1,4 +1,4 @@
-"""Usage: python kcauto/kcauto_web.py [--host HOST] [--port PORT] [--config PATH] [--template PATH] [--token TOKEN] [--users PATH] [--autostart] [--debug-output]
+"""Usage: python kcauto/kcauto_web.py [--host HOST] [--port PORT] [--config PATH] [--template PATH] [--token TOKEN] [--users PATH] [--autostart] [--debug-output] [--no-detached] [--remote-view URL | --no-game]
        python kcauto/kcauto_web.py --set-password NAME [--users PATH]
        python kcauto/kcauto_web.py --remove-user NAME [--users PATH]
 
@@ -9,6 +9,15 @@ working directory (``./bin/kcauto_custom/kcauto_custom`` or ``python kcauto``) w
 Password login: once the users file (``configs/web_users.json`` by default; not in git, it
 holds scrypt hashes only) has a user, the browser must log in. Add a user or change a password
 with ``--set-password NAME`` (asks for the password twice, then exits).
+
+Detached kcauto (default on Linux / macOS, ``--no-detached`` to turn off): kcauto runs in its own
+session with its output in ``data/temp/web/kcauto.<config>.out``, so restarting this server does
+not stop it; the server takes it over again at startup (pid file
+``data/temp/web/kcauto.<config>.json``). On Windows kcauto stays a child process.
+
+The game picture and clicks are relayed from poi-plugin-remote-view (address and token from
+poi's config.cson; ``--remote-view URL`` and ``KCAUTO_REMOTE_VIEW_TOKEN`` override them,
+``--no-game`` turns the relay off).
 """
 
 from __future__ import annotations
@@ -82,6 +91,22 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="start kcauto with --debug-output",
     )
+    parser.add_argument(
+        "--detached",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="run kcauto detached so it outlives this server (default: on where supported)",
+    )
+    parser.add_argument(
+        "--remote-view",
+        metavar="URL",
+        help="poi-plugin-remote-view address (default: from poi's config, http://127.0.0.1:38600)",
+    )
+    parser.add_argument(
+        "--no-game",
+        action="store_true",
+        help="do not relay the game picture and clicks",
+    )
     args = parser.parse_args(argv)
 
     if args.set_password or args.remove_user:
@@ -92,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
 
         from .auth import Auth, UserStore
         from .config_api import ConfigService
+        from .launcher import DetachedRunner, supported
+        from .remote import RemoteView, default_settings
         from .server import Controller, create_app
     except ImportError as exc:
         print(
@@ -116,14 +143,51 @@ def main(argv: list[str] | None = None) -> int:
         f"?token={token}" if token and not auth else ""
     )
 
+    config_name = Path(args.config).stem
+    detached = supported() if args.detached is None else args.detached
+    if detached and not supported():
+        print(
+            "--detached needs Linux or macOS; kcauto stays a child process",
+            file=sys.stderr,
+        )
+        detached = False
+    runner = (
+        DetachedRunner(
+            cwd=os.getcwd(), config_name=config_name, debug=args.debug_output
+        )
+        if detached
+        else None
+    )
+    remote = None
+    if not args.no_game:
+
+        def remote_settings():
+            settings = default_settings()
+            if args.remote_view:
+                settings["base"] = args.remote_view.rstrip("/")
+            env_token = os.environ.get("KCAUTO_REMOTE_VIEW_TOKEN")
+            if env_token:
+                settings["token"] = env_token
+            return settings
+
+        remote = RemoteView(remote_settings)
+
     controller = Controller(
         cwd=os.getcwd(),
-        config_name=Path(args.config).stem,
+        config_name=config_name,
         debug=args.debug_output,
+        runner=runner,
         config=ConfigService(args.config, args.template),
+        remote=remote,
     )
     app = create_app(controller, token=token, auth=auth, autostart=args.autostart)
     print(f"kcauto_custom web UI: {url}", flush=True)
+    print(
+        "kcauto runs detached (survives a restart of this server)"
+        if detached
+        else "kcauto runs as a child process (stops with this server)",
+        flush=True,
+    )
     if auth:
         print(
             f"Password login on ({len(users.names())} user(s) in {args.users})",
@@ -137,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         port=args.port,
         log_level="warning",
         ws="wsproto",
-        # never hang on shutdown: the lifespan exit stops kcauto after this
+        # never hang on shutdown (the lifespan exit stops an attached kcauto after this)
         timeout_graceful_shutdown=5,
     )
     return 0

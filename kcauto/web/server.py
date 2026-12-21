@@ -13,7 +13,21 @@ HTTP API (all JSON):
   POST /api/config/preview    body {"ops": [[key, value], ...]}: the result, nothing saved
   PUT  /api/config            body {"ops", "version", "confirm_danger"?, "apply"?}: save;
                               with apply, also start kcauto (restart it when running)
-  WS   /ws                    {"type": "hello"} with the log backlog, then "log" / "process" events
+  WS   /ws                    {"type": "hello"} with the log backlog, then "log" / "process" /
+                              "lease" / "activity" events
+
+The game (relayed from poi-plugin-remote-view on 38600, see ``remote.py``):
+  GET  /api/game              the operate lease (``mine``: held by this browser) + relay status
+  GET  /api/game/stream       MJPEG (boundary ``kcframe``); GET /api/game/snapshot.jpg
+  POST /api/game/mode         {"mode": "operate"} pauses kcauto when it runs;
+                              {"mode": "view", "then": "continue" | "restart" | "keep"}
+  POST /api/game/heartbeat    keeps the lease (it is given back after 60 s without one)
+  POST /api/game/input        event or list of events in game coordinates (lease holder only,
+                              kcauto not running)
+While somebody operates the game, start / restart / resume are refused (409).
+
+With a detached runner (``launcher.DetachedRunner``) kcauto outlives this server: at startup
+the server takes over a kcauto it started earlier, and at shutdown it leaves kcauto running.
 
 When a token is set, every request needs it: ``Authorization: Bearer <token>``, the
 ``kcauto_token`` cookie, or ``?token=<token>`` (which also sets the cookie, so a browser only
@@ -59,11 +73,13 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from cui.runner import LOG_SYSTEM, Runner, RunState
 
 from .auth import Auth
+from .remote import OperateLease, RemoteError, RemoteView, validate_events
 from .config_api import ConfigError, ConfigService, language, schema_info
 
 LOG_BUFFER_LINES = 5000
 CLIENT_QUEUE_SIZE = 2000
 TOKEN_COOKIE = "kcauto_token"
+MAX_GAME_VIEWERS = 8
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
@@ -104,6 +120,10 @@ class Hub:
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         self._clients.discard(queue)
 
+    @property
+    def count(self) -> int:
+        return len(self._clients)
+
     def publish(self, event: dict[str, Any]) -> None:
         for queue in list(self._clients):
             try:
@@ -127,6 +147,7 @@ class Controller:
         debug: bool = False,
         runner: Optional[Runner] = None,
         config: Optional[ConfigService] = None,
+        remote: Optional[RemoteView] = None,
     ) -> None:
         self.cwd = cwd
         self.config_name = config_name
@@ -139,6 +160,17 @@ class Controller:
         self.runner.on_state = self._on_state
         self.snapshot_path = os.path.join(
             cwd, "data", "temp", "status", f"{config_name}.json"
+        )
+        self.remote = remote
+        if remote is not None:
+            remote.publish = self.hub.publish
+            remote.ws_wanted = lambda: self.hub.count > 0
+        self.lease = OperateLease(
+            lambda: self.runner,
+            is_external=lambda: self.read_snapshot()["external"],
+            restart=self.restart,
+            publish=self.hub.publish,
+            log=self.system_log,
         )
 
     # runner callbacks (called on the event loop)
@@ -155,7 +187,10 @@ class Controller:
     def process_info(self) -> dict[str, Any]:
         runner = self.runner
         sample = runner.sample()
+        extra = runner.info() if hasattr(runner, "info") else {"detached": False}
         return {
+            **extra,
+            "operating": self.lease.active,
             "state": runner.state.value,
             "waiting_enter": runner.waiting_enter,
             "pid": runner.pid,
@@ -195,15 +230,34 @@ class Controller:
             "external": live and pid != self.runner.pid,
         }
 
+    def _refuse_while_operating(self) -> None:
+        if self.lease.active:
+            raise HTTPException(
+                409,
+                f"'{self.lease.lease.user}' is operating the game (view mode first)",
+            )
+
     async def restart(self) -> dict[str, Any]:
+        self._refuse_while_operating()
+        await asyncio.to_thread(self._refuse_conflict)
         if self.runner.is_alive:
             await self.runner.stop()
             self.system_log("kcauto restarting")
         return await self.start()
 
+    def _refuse_conflict(self) -> None:
+        conflict = getattr(self.runner, "conflict", None)
+        if conflict is None or self.runner.is_alive:
+            return
+        clash = conflict()
+        if clash:
+            raise HTTPException(409, f"another kcauto is running ({clash})")
+
     async def start(self, debug: Optional[bool] = None) -> dict[str, Any]:
+        self._refuse_while_operating()
         if self.runner.is_alive:
             raise HTTPException(409, "kcauto is already running")
+        await asyncio.to_thread(self._refuse_conflict)
         snap = self.read_snapshot()
         if snap["external"]:
             raise HTTPException(
@@ -240,17 +294,34 @@ def create_app(
 ) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
-        if autostart:
+        runner = controller.runner
+        if hasattr(runner, "attach"):
+            await runner.attach()
+        controller.lease.start()
+        if controller.remote is not None:
+            controller.remote.start()
+        if autostart and not runner.is_alive:
             try:
                 await controller.start()
             except HTTPException as exc:
                 controller.system_log(f"Autostart skipped: {exc.detail}")
         yield
-        # like the CUI: kcauto does not outlive its controller
-        await controller.runner.stop()
+        await controller.lease.close()
+        if controller.remote is not None:
+            await controller.remote.close()
+        if getattr(runner, "detached", False):
+            # a detached kcauto outlives the server (a paused one stays paused)
+            await runner.detach()
+        else:
+            # like the CUI: kcauto does not outlive its controller
+            await runner.stop()
 
     app = FastAPI(title="kcauto_custom", lifespan=lifespan)
     app.state.controller = controller
+
+    @app.exception_handler(RemoteError)
+    async def remote_error(request: Request, exc: RemoteError):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
     @app.exception_handler(ConfigError)
     async def config_error(request: Request, exc: ConfigError):
@@ -274,6 +345,18 @@ def create_app(
 
     def session_of(cookies):
         return auth.sessions.get(cookies.get(Auth.COOKIE)) if auth else None
+
+    def client_of(headers, cookies) -> tuple[Optional[str], str]:
+        """(lease key, user name) of a request or WebSocket."""
+        if auth is None:
+            return "local", "local"
+        if bearer_ok(headers):
+            return "bearer", "token"
+        sid = cookies.get(Auth.COOKIE)
+        session = auth.sessions.get(sid) if sid else None
+        if session is None:
+            return None, ""
+        return "s:" + sid, session.user
 
     def same_origin(headers) -> bool:
         """False when the browser says the request comes from another site."""
@@ -405,6 +488,9 @@ def create_app(
 
         @app.post("/api/logout")
         async def logout(request: Request):
+            key, _ = client_of(request.headers, request.cookies)
+            if controller.lease.held_by(key):
+                await controller.lease.release(key, "continue", reason="logged out")
             auth.sessions.delete(request.cookies.get(Auth.COOKIE))
             response = JSONResponse({"ok": True})
             response.delete_cookie(Auth.COOKIE, path="/")
@@ -509,6 +595,7 @@ def create_app(
 
     @app.post("/api/resume")
     async def resume():
+        controller._refuse_while_operating()
         if not controller.runner.resume():
             raise HTTPException(409, "kcauto is not paused")
         return controller.process_info()
@@ -518,6 +605,99 @@ def create_app(
         if not await controller.runner.send_enter():
             raise HTTPException(409, "kcauto is not waiting for Enter")
         return controller.process_info()
+
+    # -------------------------------------------------------------- the game
+    def remote_view() -> RemoteView:
+        if controller.remote is None:
+            raise HTTPException(404, "the game relay is not enabled")
+        return controller.remote
+
+    @app.get("/api/game")
+    async def game_info(request: Request):
+        key, _ = client_of(request.headers, request.cookies)
+        remote = controller.remote
+        return {
+            "enabled": remote is not None,
+            "lease": controller.lease.info(key),
+            "relay": remote.status() if remote else None,
+            "process": controller.process_info(),
+        }
+
+    @app.post("/api/game/mode")
+    async def game_mode(request: Request, body: dict = Body(...)):
+        key, user = client_of(request.headers, request.cookies)
+        mode = body.get("mode")
+        if mode == "operate":
+            remote_view()
+            return await controller.lease.acquire(key, user)
+        if mode == "view":
+            return await controller.lease.release(key, body.get("then", "continue"))
+        raise HTTPException(422, "mode must be operate or view")
+
+    @app.post("/api/game/heartbeat")
+    async def game_heartbeat(request: Request):
+        key, _ = client_of(request.headers, request.cookies)
+        if not controller.lease.heartbeat(key):
+            raise HTTPException(409, "you are not operating the game")
+        return controller.lease.info(key)
+
+    @app.post("/api/game/input")
+    async def game_input(request: Request, body: Any = Body(...)):
+        remote = remote_view()
+        key, _ = client_of(request.headers, request.cookies)
+        if not controller.lease.held_by(key):
+            raise HTTPException(409, "switch to operate mode first")
+        if controller.runner.state == RunState.RUNNING:
+            raise HTTPException(409, "kcauto is running; it must be paused first")
+        if controller.read_snapshot()["external"]:
+            raise HTTPException(409, "a kcauto started outside this server is running")
+        events = validate_events(body)
+        controller.lease.heartbeat(key)
+        await remote.send_input(events)
+        return {"ok": True, "events": len(events)}
+
+    @app.get("/api/game/stream")
+    async def game_stream(request: Request):
+        from fastapi.responses import StreamingResponse
+
+        remote = remote_view()
+        if remote.status()["viewers"] >= MAX_GAME_VIEWERS:
+            raise HTTPException(503, "too many viewers")
+        queue = remote.subscribe()
+
+        async def frames():
+            try:
+                while True:
+                    try:
+                        frame = await asyncio.wait_for(queue.get(), 15)
+                    except asyncio.TimeoutError:
+                        if await request.is_disconnected():
+                            return
+                        continue
+                    yield (
+                        b"--kcframe\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                        + str(len(frame)).encode()
+                        + b"\r\n\r\n"
+                        + frame
+                        + b"\r\n"
+                    )
+            finally:
+                remote.unsubscribe(queue)
+
+        return StreamingResponse(
+            frames(),
+            media_type="multipart/x-mixed-replace; boundary=kcframe",
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
+
+    @app.get("/api/game/snapshot.jpg")
+    async def game_snapshot():
+        from fastapi.responses import Response
+
+        jpeg = await remote_view().snapshot()
+        return Response(
+            jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"}
+        )
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
@@ -535,6 +715,8 @@ def create_app(
             return
         await websocket.accept()
         queue = controller.hub.subscribe()
+        lease_key, _ = client_of(websocket.headers, websocket.cookies)
+        controller.lease.socket_opened(lease_key)
 
         async def send_events():
             await websocket.send_json(
@@ -542,6 +724,7 @@ def create_app(
                     "type": "hello",
                     "process": controller.process_info(),
                     "log": controller.log.after(0, 1000),
+                    "lease": controller.lease.info(lease_key),
                 }
             )
             while True:
@@ -570,5 +753,6 @@ def create_app(
                 ):
                     await task
             controller.hub.unsubscribe(queue)
+            controller.lease.socket_closed(lease_key)
 
     return app
