@@ -3,24 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kcauto_custom</title>
+<meta name="robots" content="noindex">
+<title>kcauto 遠端控制台</title>
+<script>
+// dark unless light was picked (login.html reads the same key); set before the first paint
+try { if (localStorage.getItem("kcauto.theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}
+</script>
 <style>
 :root {
-  color-scheme: light dark;
-  --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f1f4; --border: #dfe2e8;
-  --text: #1d2129; --muted: #6b7280; --faint: #9aa1ad;
-  --accent: #2f6fd6; --ok: #1f8a4c; --warn: #b26a00; --err: #c62f2f; --sleep: #6b4fc4;
-  --ok-bg: #e3f4ea; --warn-bg: #fbf0dc; --err-bg: #fbe5e5; --sleep-bg: #ece7fa; --idle-bg: #eceef2;
-  --log-bg: #fbfbfc;
+  color-scheme: dark;
+  --bg: #0f141b; --panel: #161d27; --panel-2: #1e2733; --border: #2c3846;
+  --text: #e6edf5; --muted: #9aabbd; --faint: #8696a8;
+  --accent: #7cb7ff; --accent-text: #0f141b;
+  --ok: #4cc38a; --warn: #ffb547; --err: #ff7a7a; --sleep: #b9a5ff;
+  --ok-bg: #16301f; --warn-bg: #3a2c12; --err-bg: #3a1c1f; --sleep-bg: #2a2445; --idle-bg: #232d3a;
+  --log-bg: #121820;
+  --hdr: 58px;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14161a; --panel: #1c1f25; --panel-2: #23272e; --border: #2e333b;
-    --text: #e4e6ea; --muted: #9098a5; --faint: #646c78;
-    --accent: #6ea2f5; --ok: #5cc58a; --warn: #e3a645; --err: #ef6b6b; --sleep: #a790f0;
-    --ok-bg: #1d3327; --warn-bg: #3a2f1b; --err-bg: #3d2224; --sleep-bg: #2b2540; --idle-bg: #262a31;
-    --log-bg: #171a1f;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f8; --panel: #ffffff; --panel-2: #eef1f5; --border: #d3dae3;
+  --text: #17202b; --muted: #56657a; --faint: #5a6676;
+  --accent: #1f63c6; --accent-text: #ffffff;
+  --ok: #1a7146; --warn: #8a5300; --err: #b02424; --sleep: #5a3fb8;
+  --ok-bg: #e2f3e9; --warn-bg: #fbefd9; --err-bg: #fbe5e5; --sleep-bg: #ece7fa; --idle-bg: #e6eaf0;
+  --log-bg: #fafbfc;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -29,26 +36,38 @@ body {
   font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif;
 }
 .num, time, .mono { font-variant-numeric: tabular-nums; }
-.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "JetBrains Mono", monospace; }
 button {
   font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border);
   border-radius: 6px; padding: 5px 12px; cursor: pointer;
 }
 button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: .4; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+button.danger { color: var(--err); }
+button.danger:hover:not(:disabled) { border-color: var(--err); }
 
+/* ------------------------------------------------------------ header */
 header {
   position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--border);
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 20px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 16px;
 }
-header h1 { font-size: 16px; margin: 0; font-weight: 650; }
-header .cfg { color: var(--muted); }
-.proc { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.proc .meta { color: var(--muted); font-size: 13px; }
+header h1 { font-size: 16px; margin: 0; font-weight: 700; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+header .cfg { color: var(--muted); font-size: 13px; }
+.proc {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 3px 10px 3px 4px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border);
+}
+.proc .meta { color: var(--muted); font-size: 12px; }
+.proc .meta:empty { display: none; }
 .controls { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.controls label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; margin-right: 6px; }
+.controls label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; margin-right: 4px; }
+.prefs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.prefs .user { color: var(--muted); font-size: 13px; margin-left: 4px; }
+#btnTheme { display: inline-flex; align-items: center; gap: 6px; }
 
 .pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 1px 10px; border-radius: 999px;
@@ -62,27 +81,50 @@ header .cfg { color: var(--muted); }
 .pill.plain::before { display: none; }
 .pill.exp { color: var(--accent); }
 
-#banners { padding: 0 20px; }
+#banners { padding: 0 16px; }
 .banner { margin-top: 12px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }
 .banner.err { background: var(--err-bg); color: var(--err); }
 .banner.info { background: var(--idle-bg); color: var(--muted); }
 
-main {
-  padding: 16px 20px 24px; display: grid; gap: 16px;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-}
+/* ------------------------------------------------------------ layout: screen + log | info panel */
+main { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; align-items: flex-start; }
+.leftcol { flex: 3 1 600px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.rightcol { flex: 2 1 400px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+main.wide .leftcol { display: none; }
+main.wide .rightcol { flex-basis: 100%; }
+.tpanel { display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 720px) { header { padding: 8px 12px; } main { padding: 12px; gap: 12px; } #banners { padding: 0 12px; } }
+
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
 .card h2 {
   font-size: 13px; font-weight: 650; color: var(--muted); margin: 0 0 10px;
-  display: flex; align-items: center; gap: 8px; letter-spacing: .02em;
+  display: flex; align-items: center; gap: 8px; letter-spacing: .02em; flex-wrap: wrap;
 }
 .card h2 .right { margin-left: auto; font-weight: 400; color: var(--faint); }
-.span-4 { grid-column: span 4; } .span-5 { grid-column: span 5; } .span-7 { grid-column: span 7; }
-.span-8 { grid-column: span 8; } .span-12 { grid-column: span 12; }
-@media (max-width: 1100px) { .span-4, .span-5, .span-7, .span-8 { grid-column: span 6; } }
-@media (max-width: 720px) { main > .card { grid-column: span 12; } header { padding: 10px 12px; } main { padding: 12px; } }
-.stale { opacity: .55; }
+.stale { opacity: .6; }
+
+/* panel tabs */
+.ptabs {
+  display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 10px;
+}
+.ptabs button {
+  border: none; background: transparent; padding: 6px 12px; border-radius: 6px; color: var(--muted); min-height: 34px;
+}
+.ptabs button.on { background: var(--panel-2); color: var(--text); font-weight: 650; }
+.ptabs .badge { margin-left: 6px; font-size: 11px; color: var(--warn); }
+
+/* game screen */
+.screen {
+  position: relative; aspect-ratio: 5 / 3; border-radius: 8px; overflow: hidden;
+  border: 1px solid var(--border); background: #0d2236;
+  display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px;
+}
+.screen .hint { color: #c9d6e3; font-size: 14px; background: rgba(0,0,0,.45); padding: 8px 14px; border-radius: 8px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-left: auto; }
+.seg button { border: 0; border-radius: 0; background: transparent; padding: 4px 12px; font-weight: 400; }
+.seg button.on { background: var(--accent); color: var(--accent-text); }
 
 /* now */
 .phase { font-size: 22px; font-weight: 650; margin: 0 0 2px; }
@@ -95,10 +137,11 @@ main {
 /* timeline */
 .timeline { list-style: none; margin: 0; padding: 0; }
 .timeline li {
-  display: grid; grid-template-columns: 64px 92px minmax(0, 1fr); gap: 10px; align-items: center;
+  display: grid; grid-template-columns: 64px 84px minmax(0, 1fr); gap: 10px; align-items: center;
   padding: 7px 0; border-top: 1px solid var(--border);
 }
 .timeline li:first-child { border-top: none; }
+.timeline li.empty { display: block; }
 .timeline .clock { color: var(--muted); }
 .timeline .cd { font-weight: 600; text-align: right; }
 .timeline .label { display: flex; gap: 8px; align-items: center; min-width: 0; }
@@ -111,7 +154,7 @@ main {
 .empty { color: var(--faint); font-size: 13px; padding: 6px 0; }
 
 /* fleets */
-.fleets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.fleets { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .fleet { background: var(--panel-2); border-radius: 8px; padding: 10px; }
 .fleet .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
 .fleet .head b { font-weight: 650; }
@@ -122,7 +165,7 @@ main {
 .ships .lv, .ships .mo { color: var(--muted); text-align: right; }
 .d-MINOR .n { color: var(--warn); } .d-MODERATE .n { color: var(--err); } .d-HEAVY .n { color: var(--err); font-weight: 700; }
 .d-REPAIRING .n { color: var(--ok); }
-.mo.hi { color: var(--ok); } .mo.lo { color: var(--warn); } .mo.vlo { color: var(--err); }
+.ships .mo.hi { color: var(--ok); } .ships .mo.lo { color: var(--warn); } .ships .mo.vlo { color: var(--err); }
 
 /* scheduler */
 .rules { list-style: none; margin: 0; padding: 0; }
@@ -133,22 +176,23 @@ main {
 .rules li.done .txt { color: var(--faint); }
 
 /* stats */
-.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
-.kv div { background: var(--panel-2); border-radius: 8px; padding: 6px 10px; }
+.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; margin: 0; }
+.kv div { background: var(--panel-2); border-radius: 6px; padding: 6px 10px; }
 .kv dt { color: var(--muted); font-size: 12px; }
-.kv dd { margin: 0; font-size: 17px; font-weight: 600; }
+.kv dd { margin: 0; font-size: 16px; font-weight: 600; }
 .subhead { font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
 .docks { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.note { color: var(--muted); font-size: 13px; margin: 0; }
 
 /* log */
 .logbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
 .logbar input[type=search] {
   font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--panel-2); color: var(--text); min-width: 200px;
+  background: var(--panel-2); color: var(--text); min-width: 0; flex: 0 1 220px;
 }
 .logbar label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; }
 #log {
-  height: 420px; overflow: auto; background: var(--log-bg); border: 1px solid var(--border); border-radius: 8px;
+  height: 380px; overflow: auto; background: var(--log-bg); border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 10px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
 }
 #log .ln { display: block; }
@@ -157,31 +201,25 @@ main {
 #log .c94 { color: var(--text); } #log .dbg { color: var(--muted); }
 #log .t { color: var(--faint); margin-right: 8px; }
 
-/* tabs */
-.tabs { display: flex; gap: 2px; background: var(--panel-2); border-radius: 8px; padding: 2px; }
-.tabs button { border: none; background: transparent; padding: 4px 14px; border-radius: 6px; color: var(--muted); }
-.tabs button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
-.tabs .badge { margin-left: 6px; font-size: 11px; color: var(--warn); }
-
-/* settings */
-#viewConfig { padding: 16px 20px 24px; }
+/* ------------------------------------------------------------ settings */
 .cfgbar {
   display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; background: var(--panel);
   border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px;
-  position: sticky; top: 58px; z-index: 4;
+  position: sticky; top: var(--hdr); z-index: 4;
 }
-.cfgbar .path { color: var(--muted); font-size: 13px; }
+.cfgbar .path { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .cfgbar .grow { flex: 1; }
 .cfgbar input[type=search] {
   font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
   background: var(--panel-2); color: var(--text); min-width: 180px;
 }
 .cfgbar label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; }
+#viewConfig { gap: 0; }
 #cfgBanners .banner { margin-top: 10px; }
 #cfgBanners .banner button { margin-left: 10px; padding: 2px 10px; }
 .cfgwrap { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; margin-top: 14px; align-items: start; }
-@media (max-width: 720px) { .cfgwrap { grid-template-columns: minmax(0, 1fr); } #viewConfig { padding: 12px; } .cfgbar { position: static; } }
-#cfgNav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 130px; }
+@media (max-width: 720px) { .cfgwrap { grid-template-columns: minmax(0, 1fr); } .cfgbar { position: static; } .cfgbar input[type=search] { min-width: 0; flex: 1 1 140px; } }
+#cfgNav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: calc(var(--hdr) + 72px); }
 @media (max-width: 720px) { #cfgNav { position: static; flex-direction: row; flex-wrap: wrap; } }
 #cfgNav button {
   text-align: left; border: none; background: transparent; padding: 6px 10px; border-radius: 6px;
@@ -201,7 +239,7 @@ main {
 @media (max-width: 900px) { .frow { grid-template-columns: minmax(0, 1fr); } }
 .flabel { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
 .flabel label { font-weight: 600; }
-.fkey { color: var(--faint); font-size: 11.5px; }
+.fkey { color: var(--faint); font-size: 11.5px; overflow-wrap: anywhere; }
 .fhelp { color: var(--muted); font-size: 12.5px; grid-column: 1; }
 @media (min-width: 901px) { .fhelp { grid-row: 2; } .fctl { grid-row: 1 / span 2; grid-column: 2; } }
 .frow.changed .flabel label::after { content: " ●"; color: var(--warn); font-size: 11px; }
@@ -237,13 +275,12 @@ details.adv > summary { cursor: pointer; color: var(--muted); font-size: 13px; p
 </style>
 </head>
 <body>
-<header>
-  <h1>kcauto_custom</h1>
-  <span class="cfg" id="cfg"></span>
-  <nav class="tabs">
-    <button data-view="monitor" data-i18n="tab_monitor"></button>
-    <button data-view="config"><span data-i18n="tab_config"></span><span class="badge" id="tabBadge"></span></button>
-  </nav>
+<header id="hdr">
+  <h1>
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l3-9h12l3 9z"/><path d="M12 8V3"/><path d="M2 20h20"/></svg>
+    <span data-i18n="app_title"></span>
+  </h1>
+  <span class="cfg mono" id="cfg"></span>
   <div class="proc">
     <span class="pill" id="procState">—</span>
     <span class="pill warn" id="waitEnter" hidden></span>
@@ -256,72 +293,122 @@ details.adv > summary { cursor: pointer; color: var(--muted); font-size: 13px; p
     <button id="btnPause" data-i18n="pause"></button>
     <button id="btnRestart" data-i18n="restart"></button>
     <button class="danger" id="btnStop" data-i18n="stop"></button>
+  </div>
+  <div class="prefs">
+    <button id="btnTheme" data-i18n-title="theme_toggle" data-i18n-aria="theme_toggle">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>
+      <span id="themeLabel"></span>
+    </button>
     <button id="btnLang" title="Language">中 / EN</button>
+    <span class="user" id="userName" hidden></span>
+    <button id="btnLogout" data-i18n="logout" hidden></button>
   </div>
 </header>
 <div id="banners"></div>
-<main id="viewMonitor">
-  <section class="card span-4" id="cardNow">
-    <h2><span data-i18n="now"></span><span class="right num" id="snapAge"></span></h2>
-    <p class="phase" id="phase">—</p>
-    <div class="sub num" id="phaseSince"></div>
-    <div class="modules" id="modules"></div>
+<main id="main">
+  <section class="leftcol">
+    <section class="card" id="cardScreen">
+      <h2>
+        <span data-i18n="screen_title"></span>
+        <span class="seg" role="group" data-i18n-aria="screen_mode">
+          <button class="on" id="modeView" aria-pressed="true" disabled data-i18n="mode_view" data-i18n-title="mode_soon"></button>
+          <button id="modeOp" aria-pressed="false" disabled data-i18n="mode_op" data-i18n-title="mode_soon"></button>
+        </span>
+      </h2>
+      <div class="screen" role="img" data-i18n-aria="screen_title">
+        <span class="hint" data-i18n="screen_soon"></span>
+      </div>
+    </section>
+
+    <section class="card" id="cardLog">
+      <h2 data-i18n="log"></h2>
+      <div class="logbar">
+        <input type="search" id="logFilter" data-i18n-ph="filter">
+        <label><input type="checkbox" id="logDebug" checked> <span data-i18n="showDebug"></span></label>
+        <label><input type="checkbox" id="logFollow" checked> <span data-i18n="follow"></span></label>
+        <button id="logClear" data-i18n="clear"></button>
+      </div>
+      <div id="log" class="mono"></div>
+    </section>
   </section>
 
-  <section class="card span-8" id="cardUpcoming">
-    <h2><span data-i18n="upcoming"></span><span class="right" id="clock"></span></h2>
-    <ul class="timeline" id="timeline"></ul>
-  </section>
+  <aside class="rightcol" data-i18n-aria="panel">
+    <nav class="ptabs" data-i18n-aria="panel">
+      <button data-view="overview" data-i18n="pt_overview"></button>
+      <button data-view="fleets" data-i18n="pt_fleets"></button>
+      <button data-view="timers" data-i18n="pt_timers"></button>
+      <button data-view="quests" data-i18n="pt_quests"></button>
+      <button data-view="scheduler" data-i18n="pt_scheduler"></button>
+      <button data-view="config"><span data-i18n="tab_config"></span><span class="badge" id="tabBadge"></span></button>
+    </nav>
 
-  <section class="card span-7" id="cardFleets">
-    <h2 data-i18n="fleets"></h2>
-    <div class="fleets" id="fleets"></div>
-  </section>
-
-  <section class="card span-5" id="cardScheduler">
-    <h2><span data-i18n="scheduler"></span><span class="right" id="schedState"></span></h2>
-    <ul class="rules" id="rules"></ul>
-  </section>
-
-  <section class="card span-12" id="cardStats">
-    <h2><span data-i18n="stats"></span><span class="right num" id="runFor"></span></h2>
-    <dl class="kv" id="stats"></dl>
-    <div class="subhead" data-i18n="resources"></div>
-    <dl class="kv" id="resources"></dl>
-    <div class="subhead" data-i18n="docks"></div>
-    <div class="docks" id="docks"></div>
-  </section>
-
-  <section class="card span-12">
-    <h2 data-i18n="log"></h2>
-    <div class="logbar">
-      <input type="search" id="logFilter" data-i18n-ph="filter">
-      <label><input type="checkbox" id="logDebug" checked> <span data-i18n="showDebug"></span></label>
-      <label><input type="checkbox" id="logFollow" checked> <span data-i18n="follow"></span></label>
-      <button id="logClear" data-i18n="clear"></button>
+    <div class="tpanel" data-tab="overview">
+      <section class="card" id="cardNow">
+        <h2><span data-i18n="now"></span><span class="right num" id="snapAge"></span></h2>
+        <p class="phase" id="phase">—</p>
+        <div class="sub num" id="phaseSince"></div>
+        <div class="modules" id="modules"></div>
+      </section>
+      <section class="card" id="cardStats">
+        <h2><span data-i18n="stats"></span><span class="right num" id="runFor"></span></h2>
+        <dl class="kv" id="stats"></dl>
+        <div class="subhead" data-i18n="resources"></div>
+        <dl class="kv" id="resources"></dl>
+      </section>
     </div>
-    <div id="log" class="mono"></div>
-  </section>
-</main>
 
-<div id="viewConfig" hidden>
-  <div class="cfgbar">
-    <span class="path mono" id="cfgPath"></span>
-    <span class="pill plain" id="cfgDirty"></span>
-    <span class="grow"></span>
-    <input type="search" id="cfgSearch" data-i18n-ph="cfg_search">
-    <label><input type="checkbox" id="cfgAdvanced"> <span data-i18n="cfg_advanced"></span></label>
-    <button id="cfgRevert" data-i18n="cfg_revertAll"></button>
-    <button id="cfgReload" data-i18n="cfg_reload"></button>
-    <button id="cfgSave" data-i18n="cfg_save"></button>
-    <button class="primary" id="cfgApply"></button>
-  </div>
-  <div id="cfgBanners"></div>
-  <div class="cfgwrap">
-    <nav id="cfgNav"></nav>
-    <div id="cfgBody"></div>
-  </div>
-</div>
+    <div class="tpanel" data-tab="fleets" hidden>
+      <section class="card" id="cardFleets">
+        <h2 data-i18n="fleets"></h2>
+        <div class="fleets" id="fleets"></div>
+      </section>
+    </div>
+
+    <div class="tpanel" data-tab="timers" hidden>
+      <section class="card" id="cardUpcoming">
+        <h2><span data-i18n="upcoming"></span><span class="right" id="clock"></span></h2>
+        <ul class="timeline" id="timeline"></ul>
+      </section>
+      <section class="card" id="cardDocks">
+        <h2 data-i18n="docks"></h2>
+        <div class="docks" id="docks"></div>
+      </section>
+    </div>
+
+    <div class="tpanel" data-tab="quests" hidden>
+      <section class="card">
+        <h2 data-i18n="pt_quests"></h2>
+        <p class="note" data-i18n="quest_soon"></p>
+      </section>
+    </div>
+
+    <div class="tpanel" data-tab="scheduler" hidden>
+      <section class="card" id="cardScheduler">
+        <h2><span data-i18n="scheduler"></span><span class="right" id="schedState"></span></h2>
+        <ul class="rules" id="rules"></ul>
+      </section>
+    </div>
+
+    <div class="tpanel" data-tab="config" id="viewConfig" hidden>
+      <div class="cfgbar">
+        <span class="path mono" id="cfgPath"></span>
+        <span class="pill plain" id="cfgDirty"></span>
+        <span class="grow"></span>
+        <input type="search" id="cfgSearch" data-i18n-ph="cfg_search">
+        <label><input type="checkbox" id="cfgAdvanced"> <span data-i18n="cfg_advanced"></span></label>
+        <button id="cfgRevert" data-i18n="cfg_revertAll"></button>
+        <button id="cfgReload" data-i18n="cfg_reload"></button>
+        <button id="cfgSave" data-i18n="cfg_save"></button>
+        <button class="primary" id="cfgApply"></button>
+      </div>
+      <div id="cfgBanners"></div>
+      <div class="cfgwrap">
+        <nav id="cfgNav"></nav>
+        <div id="cfgBody"></div>
+      </div>
+    </div>
+  </aside>
+</main>
 <div id="toast" hidden></div>
 
 <script>
@@ -384,9 +471,17 @@ const I18N = {
     forced_combat_off: "出擊已關閉，已自動開啟艦船輪替和被動入渠。",
     cm_general: "一般", cm_combat: "出擊", cm_expedition: "遠征", cm_pvp: "演習", cm_quest: "任務",
     cm_factory: "工廠", cm_scheduler: "排程器", cm_passive_repair: "被動入渠", cm_ship_rotation: "艦船輪替",
-    cm_event_reset: "活動重置", cm_other: "其他",
+    cm_event_reset: "活動重置", cm_sparkle: "刷閃", cm_other: "其他",
     g_basic: "基本", g_fatigue: "疲勞", g_repair: "入渠", g_routing: "路線", g_lbas: "基地航空隊", g_ports: "連接埠",
     g_fleets: "艦隊", g_resources: "資源", g_build: "建造", g_develop: "開發",
+    app_title: "kcauto 遠端控制台",
+    pt_overview: "總覽", pt_fleets: "艦隊", pt_timers: "遠征・入渠", pt_quests: "任務", pt_scheduler: "排程",
+    panel: "資訊面板",
+    screen_title: "遊戲畫面", screen_soon: "遊戲畫面串流會在下一步接上", screen_mode: "畫面模式",
+    mode_view: "只看", mode_op: "操作", mode_soon: "下一步接上",
+    quest_soon: "任務清單和進度需要 38600 插件提供的遊戲資料 API，之後會接上。",
+    theme_dark: "深色", theme_light: "淺色", theme_toggle: "切換深色／淺色",
+    logout: "登出", c_logout: "還有未儲存的設定變更，確定要登出嗎？",
   },
   en: {
     start: "Start", stop: "Stop", pause: "Pause", resume: "Resume", restart: "Restart", enter: "Send Enter",
@@ -444,9 +539,17 @@ const I18N = {
     forced_combat_off: "Combat is off: ship rotation and passive repair were turned on.",
     cm_general: "General", cm_combat: "Combat", cm_expedition: "Expedition", cm_pvp: "PvP", cm_quest: "Quest",
     cm_factory: "Factory", cm_scheduler: "Scheduler", cm_passive_repair: "Passive repair", cm_ship_rotation: "Ship rotation",
-    cm_event_reset: "Event reset", cm_other: "Other",
+    cm_event_reset: "Event reset", cm_sparkle: "Sparkle", cm_other: "Other",
     g_basic: "Basic", g_fatigue: "Fatigue", g_repair: "Repair", g_routing: "Routing", g_lbas: "LBAS", g_ports: "Ports",
     g_fleets: "Fleets", g_resources: "Resources", g_build: "Construction", g_develop: "Development",
+    app_title: "kcauto remote console",
+    pt_overview: "Overview", pt_fleets: "Fleets", pt_timers: "Expeditions & repairs", pt_quests: "Quests", pt_scheduler: "Scheduler",
+    panel: "Info panel",
+    screen_title: "Game screen", screen_soon: "The game screen stream comes in the next step", screen_mode: "Screen mode",
+    mode_view: "View only", mode_op: "Control", mode_soon: "Coming in the next step",
+    quest_soon: "The quest list and progress need the game data API from the plugin on port 38600; it will be connected later.",
+    theme_dark: "Dark", theme_light: "Light", theme_toggle: "Switch dark / light",
+    logout: "Log out", c_logout: "There are unsaved settings changes. Log out anyway?",
   },
 };
 let lang = localStorage.getItem("kcauto_lang") || "zh";  // Chinese unless English was picked
@@ -459,6 +562,26 @@ function applyStaticI18n() {
   document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
   for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
   for (const el of document.querySelectorAll("[data-i18n-ph]")) el.placeholder = t(el.dataset.i18nPh);
+  for (const el of document.querySelectorAll("[data-i18n-title]")) el.title = t(el.dataset.i18nTitle);
+  for (const el of document.querySelectorAll("[data-i18n-aria]")) el.setAttribute("aria-label", t(el.dataset.i18nAria));
+  document.title = t("app_title");
+  renderTheme();
+}
+
+// ------------------------------------------------------------------ theme
+// dark by default; <html data-theme="light"> for light, kept in localStorage "kcauto.theme"
+const THEME_KEY = "kcauto.theme";
+const currentTheme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
+function setTheme(theme) {
+  if (theme === "light") document.documentElement.dataset.theme = "light";
+  else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* private mode: not remembered */ }
+  renderTheme();
+}
+function renderTheme() {
+  const light = currentTheme() === "light";
+  $("themeLabel").textContent = t(light ? "theme_light" : "theme_dark");
+  $("btnTheme").setAttribute("aria-pressed", String(!light));
 }
 
 // ------------------------------------------------------------------ helpers
@@ -508,11 +631,25 @@ function fmtAgo(sec) {
 function fmtBytes(n) { return n > 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : Math.round(n / (1 << 20)) + " MB"; }
 
 // ------------------------------------------------------------------ api
+// password login (server.py / auth.py): GET /api/session tells whether it is on, who is logged in
+// and the CSRF token every request but GET / HEAD has to carry
+const session = { auth: null, user: null, csrf: null };
+let leaving = false;
+function toLogin() {
+  if (leaving) return;
+  leaving = true;
+  location.replace("/login");
+}
+
 async function api(path, method = "GET", body) {
+  const headers = body ? { "content-type": "application/json" } : {};
+  if (method !== "GET" && method !== "HEAD" && session.csrf) headers["X-CSRF-Token"] = session.csrf;
   const res = await fetch(path, {
-    method, headers: body ? { "content-type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined, credentials: "same-origin",
+    method, headers, body: body ? JSON.stringify(body) : undefined, credentials: "same-origin",
   });
+  // logged out (session expired, or logged out in another tab): back to the login page
+  // (only with password login: in token mode there is no login page, the offline banner shows)
+  if (res.status === 401 && res.headers.get("x-kcauto-login")) toLogin();
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const d = data.detail;
@@ -522,6 +659,40 @@ async function api(path, method = "GET", body) {
     throw err;
   }
   return data;
+}
+
+async function loadSession() {
+  try {
+    const s = await api("/api/session");
+    session.auth = !!s.auth; session.user = s.user || null; session.csrf = s.csrf || null;
+  } catch (e) { /* 401 goes to /login in api(); anything else: the status poll reports it */ }
+  renderSession();
+}
+function renderSession() {
+  const show = !!(session.auth && session.user);
+  $("userName").hidden = !show;
+  $("userName").textContent = session.user || "";
+  $("btnLogout").hidden = !show;
+}
+// the WebSocket was refused or never opened: see whether the session is gone
+async function checkSession() {
+  try {
+    const res = await fetch("/api/session", { credentials: "same-origin" });
+    if (res.status === 401 && res.headers.get("x-kcauto-login")) toLogin();
+  } catch (e) { /* server unreachable: keep retrying */ }
+}
+async function logout() {
+  if (C.ops.length && cfgDirty() && !confirm(t("c_logout"))) return;
+  $("btnLogout").disabled = true;
+  try {
+    await api("/api/logout", "POST");
+    C.ops = [];  // no "leave page?" prompt for edits the user chose to drop
+    toLogin();
+  } catch (e) {
+    if (!leaving) alert(t("failed") + e.message);
+  } finally {
+    $("btnLogout").disabled = false;
+  }
 }
 
 let status = null;      // last /api/status
@@ -543,7 +714,7 @@ async function act(path, body) {
     const p = await api(path, "POST", body);
     if (status) status.process = p;
   } catch (e) {
-    alert(t("failed") + e.message);
+    if (!leaving) alert(t("failed") + e.message);
   }
   await refresh();
 }
@@ -554,7 +725,7 @@ function render() {
   renderBanners();
   const snap = status && status.snapshot;
   const dim = !status || !status.live || status.process.state === "paused";
-  for (const id of ["cardNow", "cardUpcoming", "cardFleets", "cardScheduler", "cardStats"])
+  for (const id of ["cardNow", "cardUpcoming", "cardFleets", "cardScheduler", "cardStats", "cardDocks"])
     $(id).classList.toggle("stale", !!snap && dim);
   renderNow(snap);
   renderUpcoming(snap);
@@ -828,7 +999,8 @@ async function catchUpLog() {
 let wsRetry = 1000;
 function connectWs() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => { wsRetry = 1000; };
+  let opened = false;
+  ws.onopen = () => { opened = true; wsRetry = 1000; };
   ws.onmessage = (ev) => {
     const e = JSON.parse(ev.data);
     if (e.type === "hello") {
@@ -844,7 +1016,12 @@ function connectWs() {
       catchUpLog();
     }
   };
-  ws.onclose = () => { setTimeout(connectWs, wsRetry); wsRetry = Math.min(wsRetry * 2, 15000); };
+  ws.onclose = (ev) => {
+    if (leaving) return;
+    // refused (4401; before the handshake a browser only sees 1006) or never opened: logged out?
+    if (ev.code === 4401 || !opened) checkSession();
+    setTimeout(connectWs, wsRetry); wsRetry = Math.min(wsRetry * 2, 15000);
+  };
 }
 
 // ------------------------------------------------------------------ settings
@@ -1212,24 +1389,50 @@ function renderConfig() {
 }
 
 // ------------------------------------------------------------------ views
-// #config or #config/<module>: the settings view (and module) survive a reload
+// The info panel's tabs: #overview (or no hash), #fleets, #timers, #quests, #scheduler, and
+// #config or #config/<module> for the settings, which take the whole width. The tab (and the
+// settings module) survive a reload.
+const TABS = ["overview", "fleets", "timers", "quests", "scheduler", "config"];
+let curTab = "overview";
 function setHash() {
-  const want = $("viewConfig").hidden ? "" : `#config/${C.module}`;
-  if (location.hash !== want) history.replaceState(null, "", want || location.pathname);
+  const want = curTab === "config" ? `#config/${C.module}` : curTab === "overview" ? "" : `#${curTab}`;
+  if (location.hash !== want) history.replaceState(null, "", want || location.pathname + location.search);
 }
 function showView(name) {
+  if (!TABS.includes(name)) name = "overview";
+  curTab = name;
   const cfg = name === "config";
-  $("viewMonitor").hidden = cfg;
-  $("viewConfig").hidden = !cfg;
+  for (const p of document.querySelectorAll(".tpanel")) p.hidden = p.dataset.tab !== name;
+  $("main").classList.toggle("wide", cfg);
   $("banners").hidden = cfg;  // the monitor's banners; the settings view has its own
-  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.view === name);
+  for (const b of document.querySelectorAll(".ptabs button")) {
+    b.classList.toggle("on", b.dataset.view === name);
+    b.setAttribute("aria-pressed", String(b.dataset.view === name));
+  }
   setHash();
+  if (!cfg) scrollLog();  // the log was hidden with the settings: back to its end
   // pick up changes made elsewhere, unless there are edits here to keep
   if (cfg && (!C.data || !C.ops.length)) loadConfig(); else renderConfig();
 }
+function viewFromHash() {
+  const m = /^#config(?:\/(\w+))?$/.exec(location.hash);
+  if (m) { if (m[1]) C.module = m[1]; return "config"; }
+  const name = location.hash.slice(1);
+  return TABS.includes(name) ? name : "overview";
+}
+// the header's height changes as it wraps: the settings bar sticks right under it
+function trackHeader() {
+  const set = () => document.documentElement.style.setProperty("--hdr", $("hdr").offsetHeight + "px");
+  set();
+  if (window.ResizeObserver) new ResizeObserver(set).observe($("hdr"));
+  else window.addEventListener("resize", set);
+}
 
 // ------------------------------------------------------------------ wiring
-for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showView(b.dataset.view);
+for (const b of document.querySelectorAll(".ptabs button")) b.onclick = () => showView(b.dataset.view);
+window.addEventListener("hashchange", () => showView(viewFromHash()));
+$("btnTheme").onclick = () => setTheme(currentTheme() === "light" ? "dark" : "light");
+$("btnLogout").onclick = logout;
 $("cfgSearch").oninput = renderConfig;
 $("cfgAdvanced").onchange = renderConfig;
 $("cfgRevert").onclick = () => { C.ops = []; C.view = C.data; renderConfig(); };
@@ -1271,15 +1474,16 @@ function tick() {
 if (new URLSearchParams(location.search).has("token")) history.replaceState(null, "", location.pathname);
 
 applyStaticI18n();
-{
-  const m = /^#config(?:\/(\w+))?$/.exec(location.hash);
-  if (m && m[1]) C.module = m[1];
-  showView(m ? "config" : "monitor");
-}
-refresh();
-connectWs();
-setInterval(refresh, 3000);
-setInterval(tick, 1000);
+trackHeader();
+// the session first: requests that change something need its CSRF token
+loadSession().then(() => {
+  if (leaving) return;
+  showView(viewFromHash());
+  refresh();
+  connectWs();
+  setInterval(refresh, 3000);
+  setInterval(tick, 1000);
+});
 </script>
 </body>
 </html>
