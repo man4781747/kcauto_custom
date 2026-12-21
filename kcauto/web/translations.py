@@ -72,7 +72,7 @@ ZH_TW = {
         },
         "combat.reserve_repair_dock": {
             "label": "保留入渠船塢",
-            "help": "是否保留一個入渠船塢給緊急維修用。",
+            "help": "是否保留一個入渠船塢給緊急維修用。目前沒有程式讀取這個設定；保留空船塢請用「保持一格空船塢」。",
         },
         "combat.retreat_limit": {
             "label": "撤退的損傷程度",
@@ -226,6 +226,30 @@ ZH_TW = {
         "passive_repair.slots_to_reserve": {
             "label": "保留的船塢數",
             "help": "保留給緊急維修的入渠船塢數量。",
+        },
+        "passive_repair.keep_one_dock_free": {
+            "label": "保持一格空船塢",
+            "help": "船塢全滿時，對剩餘時間最長的那格使用高速修復，讓至少空出一格。",
+        },
+        "passive_repair.keep_free_min_minutes": {
+            "label": "空船塢用桶門檻（分鐘）",
+            "help": "剩餘時間最長的那格超過這麼多分鐘，才為了空出船塢使用高速修復。",
+        },
+        "passive_repair.expedition_enabled": {
+            "label": "修理遠征艦",
+            "help": "遠征派遣前先修理受損的遠征艦；修理期間那支艦隊留在港內等待。",
+        },
+        "passive_repair.expedition_threshold": {
+            "label": "遠征艦入渠的損傷程度",
+            "help": "遠征艦達到這個損傷程度就修理（1-4）。",
+        },
+        "passive_repair.expedition_bucket_minutes": {
+            "label": "遠征艦用桶門檻（分鐘）",
+            "help": "遠征艦修理時間超過這麼多分鐘就使用高速修復；高速修復不夠用時，不修直接派遣。",
+        },
+        "passive_repair.sparkle_threshold": {
+            "label": "刷閃艦入渠的損傷程度",
+            "help": "刷閃艦達到這個損傷程度就修理（1-4）。",
         },
         "ship_rotation.enabled": {
             "label": "艦船輪替",
