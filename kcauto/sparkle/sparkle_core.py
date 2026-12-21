@@ -3,7 +3,7 @@ Auto sparkle: sail destroyers as the flagship of fleet 1 to 1-1 until their mora
 reaches ``sparkle.target_morale``.
 
 One step per kca_loop, so expeditions coming home are handled in between:
-  - the ship that was sparkled leaves fleet 1 only after all its equipment is unloaded;
+  - a ship sparkle put in fleet 1 (target or escort) leaves only after all its equipment is unloaded;
   - otherwise fleet 1 is made up (target + escorts, with their equipment) when needed,
     resupplied, and sails to 1-1 once.
 The choices are made by sparkle.planner; this module only reads the game and drives it.
@@ -41,8 +41,9 @@ IDLE_WAIT = timedelta(minutes=15)
 class SparkleCore(object):
     def __init__(self):
         self.next_check = datetime.now()
-        # production id of the ship being sparkled; its equipment is unloaded before it leaves fleet 1
-        self.active_target_id = None
+        # production ids of the ships sparkle put in fleet 1 (target and escorts);
+        # each one has all its equipment unloaded before it leaves fleet 1
+        self.member_ids = set()
         self.sorties = 0
 
     # ───────────── entry point ─────────────
@@ -68,16 +69,12 @@ class SparkleCore(object):
             current_flagship=fleet.ships[0] if fleet.ships else None,
         )
 
-        # The previous target leaves fleet 1 (finished, or it cannot sail now): unload it first.
-        leaving = self._active_target_in_fleet(fleet)
-        if leaving is not None and (
-            target is None or target.production_id != leaving.production_id
-        ):
-            if leaving.has_equipment():
-                return self._unload(fleet, leaving)
-            self.active_target_id = None
+        self.member_ids &= {ship.production_id for ship in fleet.ships}  # moved away by others
 
         if target is None:
+            # Everything is sparkled: the ships sparkle put in fleet 1 give their equipment back.
+            if self._unload_leaving(fleet, set()):
+                return True
             Log.log_msg("Sparkle: no destroyer needs sparkle now.")
             self.next_check = datetime.now() + IDLE_WAIT
             return False
@@ -86,10 +83,25 @@ class SparkleCore(object):
             self.next_check = datetime.now() + IDLE_WAIT
             return False
 
-        if not self._make_up_fleet(fleet, target, pool):
+        plan = self._plan(target, pool)
+        if plan is None:
             self.next_check = datetime.now() + IDLE_WAIT
             return True
-        self.active_target_id = target.production_id
+        # Ships of an earlier sparkle that are not in the new fleet: unload them first, one step.
+        if self._unload_leaving(fleet, {ship.production_id for ship in plan.ships}):
+            return True
+        if not self._is_loaded(fleet, plan):
+            Log.log_msg(
+                "Sparkle: fleet 1 -> "
+                + ", ".join(
+                    f"{s.name} Lv{s.level} M{s.morale} {[e.model_id for e in s.equipments]}"
+                    for s in plan.ships
+                )
+            )
+            if not self._apply(plan):
+                self.next_check = datetime.now() + IDLE_WAIT
+                return True
+        self.member_ids = {ship.production_id for ship in plan.ships}
 
         self._resupply()
         sortied = self._sortie()
@@ -121,15 +133,6 @@ class SparkleCore(object):
             if ship.production_id in fleet_ids
             or (ship.production_id not in other_ids and ship.production_id not in repairing)
         ]
-
-    def _active_target_in_fleet(self, fleet):
-        if self.active_target_id is None:
-            return None
-        for ship in fleet.ships:
-            if ship.production_id == self.active_target_id:
-                return ship
-        self.active_target_id = None  # moved away by someone else
-        return None
 
     def _equipment_counts(self, keep_ex_of=()):
         """model id -> count of the equipment fleet_switcher may move for fleet 1."""
@@ -219,42 +222,48 @@ class SparkleCore(object):
                 return False
         return True
 
-    def _make_up_fleet(self, fleet, target, pool) -> bool:
+    def _plan(self, target, pool):
+        """The fleet 1 to sail with ``target``, or None when the free equipment data cannot be loaded."""
         if not equ.equipment.free_equipment_initialized:
             stub = Fleet(FLEET_ID, FleetEnum.COMBAT, False)
             stub.add_ship(target)
             if not fsw.fleet_switcher._ensure_free_equipment_data_loaded([stub]):
                 Log.log_error("Sparkle: free equipment data could not be loaded.")
-                return False
+                return None
             nav.navigate.to("home")
+        return self._plan_fleet(target, pool)
 
-        plan = self._plan_fleet(target, pool)
-        if self._is_loaded(fleet, plan):
-            return True
+    def _unload_leaving(self, fleet, staying_ids) -> bool:
+        """
+        Unload every equipment of the sparkle ships of fleet 1 that are not in ``staying_ids``;
+        the other ships keep theirs. True when the game was touched.
+        """
+        leaving = [
+            ship
+            for ship in fleet.ships
+            if ship.production_id in self.member_ids
+            and ship.production_id not in staying_ids
+        ]
+        loaded = [ship for ship in leaving if ship.has_equipment()]
+        if not loaded:
+            self.member_ids -= {ship.production_id for ship in leaving}
+            return False
 
         Log.log_msg(
-            "Sparkle: fleet 1 -> "
-            + ", ".join(
-                f"{s.name} Lv{s.level} M{s.morale} {[e.model_id for e in s.equipments]}"
-                for s in plan.ships
-            )
+            "Sparkle: unloading the equipment of "
+            + ", ".join(ship.name for ship in loaded)
+            + " before they leave fleet 1."
         )
-        return self._apply(plan)
-
-    def _unload(self, fleet, leaving) -> bool:
-        """Unload every equipment of ``leaving``; the other ships of fleet 1 keep theirs."""
-        Log.log_msg(f"Sparkle: unloading the equipment of {leaving.name} before it leaves fleet 1.")
+        leaving_ids = {ship.production_id for ship in loaded}
         plan = Fleet(FLEET_ID, FleetEnum.COMBAT, False)
         for ship in fleet.ships:
             temp_ship = copy.deepcopy(ship)
-            if ship.production_id == leaving.production_id:
+            if ship.production_id in leaving_ids:
                 temp_ship.equipments = []
                 if temp_ship.slot_ex is not None:
                     temp_ship.slot_ex = Equipment()
             plan.add_ship(temp_ship)
-        if self._apply(plan):
-            self.active_target_id = None
-        else:
+        if not self._apply(plan):
             self.next_check = datetime.now() + IDLE_WAIT
         return True
 
