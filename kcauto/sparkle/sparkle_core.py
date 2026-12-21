@@ -16,7 +16,6 @@ The choices are made by sparkle.planner; this module only reads the game and dri
 import copy
 from datetime import datetime, timedelta
 
-import api.api_core as api
 import combat.combat_core as com
 import combat.lbas_core as lbas
 import config.config_core as cfg
@@ -34,7 +33,6 @@ from fleet.fleet import Fleet
 from kca_enums.damage_states import DamageStateEnum
 from kca_enums.fleet import FleetEnum
 from kca_enums.fleet_modes import FleetModeEnum
-from kca_enums.kcsapi_paths import KCSAPIEnum
 from ships.equipment import Equipment
 from sparkle import planner
 from util.json_data import JsonData
@@ -295,8 +293,9 @@ class SparkleCore(object):
             Log.log_error("Sparkle: fleet switch failed.")
             nav.navigate.to("home")
             return False
+        # refresh_home already waits for and processes the new PORT data; waiting for
+        # PORT again here would sit out the 30 s API timeout.
         nav.navigate.to("refresh_home")
-        api.api.update_from_api({KCSAPIEnum.PORT})
         if not fsw.fleet_switcher.verify_equipment_plan():
             Log.log_warn("Sparkle: fleet 1 equipment differs from the plan; sailing anyway.")
         return True
