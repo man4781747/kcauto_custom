@@ -18,6 +18,17 @@ HTTP API (all JSON):
 When a token is set, every request needs it: ``Authorization: Bearer <token>``, the
 ``kcauto_token`` cookie, or ``?token=<token>`` (which also sets the cookie, so a browser only
 needs it in the first URL).
+
+With password login (``auth``, see ``auth.py``), a browser logs in instead:
+  GET  /login                 the login page
+  POST /api/login             body {"user", "password"}: sets the session cookie, returns {"user", "csrf"}
+  POST /api/logout
+  GET  /api/session           {"user", "csrf"} of the current session
+Every other request needs the session cookie (or the Bearer token, when one is set). Requests
+that change something (any method but GET / HEAD / OPTIONS) made with the session cookie also
+need ``X-CSRF-Token: <csrf>``, and a request whose ``Origin`` is not this host is refused. The
+cookie is HttpOnly and SameSite=Strict; it is Secure when the request came over TLS (directly,
+or through a proxy that sets ``X-Forwarded-Proto: https``).
 """
 
 from __future__ import annotations
@@ -28,6 +39,7 @@ import hmac
 import json
 import os
 import time
+from urllib.parse import urlsplit
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -46,6 +58,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from cui.runner import LOG_SYSTEM, Runner, RunState
 
+from .auth import Auth
 from .config_api import ConfigError, ConfigService, language, schema_info
 
 LOG_BUFFER_LINES = 5000
@@ -222,6 +235,7 @@ def create_app(
     controller: Controller,
     *,
     token: Optional[str] = None,
+    auth: Optional[Auth] = None,
     autostart: bool = False,
 ) -> FastAPI:
     @contextlib.asynccontextmanager
@@ -242,23 +256,168 @@ def create_app(
     async def config_error(request: Request, exc: ConfigError):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
+    def bearer_ok(headers) -> bool:
+        if not token:
+            return False
+        auth_header = headers.get("authorization", "")
+        return auth_header.lower().startswith("bearer ") and hmac.compare_digest(
+            auth_header[7:], token
+        )
+
     def token_ok(headers, cookies, query) -> bool:
         if not token:
             return True
+        if bearer_ok(headers):
+            return True
         given = query.get("token") or cookies.get(TOKEN_COOKIE)
-        auth = headers.get("authorization", "")
-        if auth.lower().startswith("bearer "):
-            given = auth[7:]
         return bool(given) and hmac.compare_digest(given, token)
 
+    def session_of(cookies):
+        return auth.sessions.get(cookies.get(Auth.COOKIE)) if auth else None
+
+    def same_origin(headers) -> bool:
+        """False when the browser says the request comes from another site."""
+        origin = headers.get("origin")
+        if not origin or origin == "null":
+            return origin is None
+        host = headers.get("x-forwarded-host") or headers.get("host") or ""
+        return urlsplit(origin).netloc.lower() == host.split(",")[0].strip().lower()
+
+    def over_tls(request: Request) -> bool:
+        proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
+        return request.url.scheme == "https" or proto.lower() == "https"
+
+    def client_ip(request: Request) -> str:
+        return request.client.host if request.client else "?"
+
+    PUBLIC_PATHS = {"/login", "/api/login"}
+    SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+    def deny(request: Request, status: int, detail: str):
+        if (
+            status == 401
+            and request.method == "GET"
+            and not request.url.path.startswith("/api/")
+            and "text/html" in request.headers.get("accept", "")
+        ):
+            return RedirectResponse("/login", status_code=303)
+        # tells the page that this server has a login page to go to (not so in token mode)
+        headers = {"X-Kcauto-Login": "/login"} if status == 401 else None
+        return JSONResponse({"detail": detail}, status_code=status, headers=headers)
+
     @app.middleware("http")
-    async def check_token(request: Request, call_next):
-        if not token_ok(request.headers, request.cookies, request.query_params):
-            return JSONResponse({"detail": "invalid or missing token"}, status_code=401)
-        response = await call_next(request)
-        if token and request.query_params.get("token") == token:
-            response.set_cookie(TOKEN_COOKIE, token, httponly=True, samesite="strict")
+    async def check_access(request: Request, call_next):
+        if auth is None:
+            if not token_ok(request.headers, request.cookies, request.query_params):
+                return JSONResponse(
+                    {"detail": "invalid or missing token"}, status_code=401
+                )
+            response = await call_next(request)
+            if token and request.query_params.get("token") == token:
+                response.set_cookie(
+                    TOKEN_COOKIE, token, httponly=True, samesite="strict"
+                )
+            return add_security_headers(response)
+
+        path = request.url.path
+        if request.method not in SAFE_METHODS and not same_origin(request.headers):
+            return JSONResponse(
+                {"detail": "cross-origin request refused"}, status_code=403
+            )
+        if path in PUBLIC_PATHS:
+            return add_security_headers(await call_next(request))
+        if bearer_ok(request.headers):
+            return add_security_headers(await call_next(request))
+        session = session_of(request.cookies)
+        if session is None:
+            return add_security_headers(deny(request, 401, "login required"))
+        if request.method not in SAFE_METHODS:
+            given = request.headers.get(Auth.CSRF_HEADER, "")
+            if not hmac.compare_digest(given, session.csrf):
+                return add_security_headers(
+                    JSONResponse(
+                        {"detail": "missing or wrong CSRF token"}, status_code=403
+                    )
+                )
+        request.state.session = session
+        return add_security_headers(await call_next(request))
+
+    def add_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
         return response
+
+    if auth is not None:
+
+        @app.get("/login", include_in_schema=False)
+        async def login_page(request: Request):
+            if session_of(request.cookies) is not None:
+                return RedirectResponse("/", status_code=303)
+            from fastapi.responses import FileResponse
+
+            return FileResponse(
+                STATIC_DIR / "login.html", headers={"Cache-Control": "no-store"}
+            )
+
+        @app.post("/api/login")
+        async def login(request: Request, body: dict = Body(...)):
+            user = body.get("user")
+            password = body.get("password")
+            if not isinstance(user, str) or not isinstance(password, str):
+                raise HTTPException(422, "user and password must be strings")
+            user = user.strip()
+            keys = (f"user:{user.lower()}", f"ip:{client_ip(request)}")
+            wait = auth.limiter.retry_after(*keys)
+            if wait > 0:
+                return JSONResponse(
+                    {"detail": {"code": "locked", "retry_after": int(wait) + 1}},
+                    status_code=429,
+                    headers={"Retry-After": str(int(wait) + 1)},
+                )
+            # scrypt takes a while: keep it off the event loop
+            ok = await asyncio.to_thread(auth.users.verify, user, password)
+            if not ok:
+                left = auth.limiter.failed(*keys)
+                controller.system_log(
+                    f"Web UI: failed login for '{user[:40]}' from {client_ip(request)}"
+                )
+                return JSONResponse(
+                    {"detail": {"code": "bad_credentials", "tries_left": left}},
+                    status_code=401,
+                )
+            auth.limiter.succeeded(*keys)
+            sid, session = auth.sessions.create(user)
+            controller.system_log(
+                f"Web UI: '{user}' logged in from {client_ip(request)}"
+            )
+            response = JSONResponse({"user": session.user, "csrf": session.csrf})
+            response.set_cookie(
+                Auth.COOKIE,
+                sid,
+                httponly=True,
+                samesite="strict",
+                secure=over_tls(request),
+                path="/",
+            )
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        @app.post("/api/logout")
+        async def logout(request: Request):
+            auth.sessions.delete(request.cookies.get(Auth.COOKIE))
+            response = JSONResponse({"ok": True})
+            response.delete_cookie(Auth.COOKIE, path="/")
+            return response
+
+    @app.get("/api/session")
+    async def get_session(request: Request):
+        session = getattr(request.state, "session", None)
+        return {
+            "auth": auth is not None,
+            "user": session.user if session else None,
+            "csrf": session.csrf if session else None,
+        }
 
     @app.get("/", include_in_schema=False)
     async def index():
@@ -362,7 +521,16 @@ def create_app(
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
-        if not token_ok(websocket.headers, websocket.cookies, websocket.query_params):
+        if auth is not None:
+            allowed = same_origin(websocket.headers) and (
+                bearer_ok(websocket.headers)
+                or session_of(websocket.cookies) is not None
+            )
+        else:
+            allowed = token_ok(
+                websocket.headers, websocket.cookies, websocket.query_params
+            )
+        if not allowed:
             await websocket.close(code=4401)
             return
         await websocket.accept()
