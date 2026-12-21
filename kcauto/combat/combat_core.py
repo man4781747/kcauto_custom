@@ -82,6 +82,10 @@ class CombatCore(CoreBase):
     # Between nodes: look at the screen once no game API came for this long
     # (was 5 s, which every node waited out at least twice).
     NODE_API_QUIET_SECONDS = 1
+    # Back at port: how long to wait for the port (or an expedition result over it)
+    # to show, and how many clicks the expedition result screens may take.
+    PORT_SCREEN_TIMEOUT = 20
+    EXPEDITION_RESULT_MAX_CLICKS = 6
     BOSS_SCREEN_PROMPT = "prompt"  # next.png or the night battle prompt
     BOSS_SCREEN_STILL = "still"  # the boss dialogue, waiting for a click
     MAP_NODE = 0
@@ -108,6 +112,9 @@ class CombatCore(CoreBase):
     sortie_queue = []
     first_init = True
     combat_api_listener_enable = True
+    # Set once the port API came in during a sortie: the sortie is over, whatever
+    # the screen shows (an expedition result can cover the port right away).
+    port_reached = False
     last_battle: dict[str, SortieRankEnum | MapNode] = {}
 
     gimmick_list = {}
@@ -400,6 +407,7 @@ class CombatCore(CoreBase):
     def _handle_combat(self, sortie_map):
 
         # Sortie start
+        self.port_reached = False
         kca_u.kca.r["top"].hover()
         result = api.api.update_from_api(
             {KCSAPIEnum.SORTIE_START, KCSAPIEnum.MAP_INFO_JSON}, process_all=False
@@ -454,15 +462,22 @@ class CombatCore(CoreBase):
                     Log.log_msg(fleet)
                     Log.log_msg(fleet.detailed_fleet_status)
                 while not (
-                    kca_u.kca.exists("left", "nav|home_menu_sortie.png")
+                    self.port_reached
+                    or kca_u.kca.exists("left", "nav|home_menu_sortie.png")
                     or kca_u.kca.exists("lower_right", "combat|combat_flagship_dmg.png")
                     or kca_u.kca.exists("lower", "combat|fcf_retreat_ship.png")
                     or kca_u.kca.exists("kc", "combat|combat_retreat.png")
                 ):
                     kca_u.kca.r["combat_click"].click()
                     kca_u.kca.sleep(0.3, 0.5)  # 0.3-0.8 s between clicks, like a person
+                    self._drain_node_apis(timeout=0.2)
 
-                if kca_u.kca.exists("lower", "combat|fcf_retreat_ship.png"):
+                if self.port_reached:
+                    # The port API came in: back home, even if an expedition
+                    # result screen already covers the port menu.
+                    Log.log_debug_1("Port API received: back to port.")
+                    conducting_sortie = False
+                elif kca_u.kca.exists("lower", "combat|fcf_retreat_ship.png"):
                     Log.log_error("FCF prompt is not supported yet. T^T")
                     # self._resolve_fcf_prompt()
                 elif kca_u.kca.exists("kc", "combat|combat_retreat.png"):
@@ -501,13 +516,14 @@ class CombatCore(CoreBase):
             self.gimmick_judge(node_type=node_type)
 
         self._click_until_port()
+        self._finish_at_port()
         Log.log_msg(f"Sortie handling complete.")
 
         return
 
     def _click_until_port(self):
 
-        while True:
+        while not self.port_reached:
             api_result = api.api.update_from_api(
                 {KCSAPIEnum.PORT} | self.EQUIP_API,
                 process_all=True,
@@ -515,6 +531,7 @@ class CombatCore(CoreBase):
             )
 
             if KCSAPIEnum.PORT.name in api_result:
+                self.port_reached = True
                 break
 
             if kca_u.kca.exists("left", "nav|home_menu_sortie.png"):
@@ -522,22 +539,64 @@ class CombatCore(CoreBase):
 
             kca_u.kca.r["combat_click"].click()
 
+    def _finish_at_port(self):
+        """Back at port. An expedition that came home during the sortie can show
+        its result screen (the gear "next" button) over the port right away:
+        click through it, then receive any expedition still flagged."""
+        at_home = ("left", "nav|home_menu_sortie.png")
+        result_next = ("lower_right_corner", "global|next.png")
+        kca = kca_u.kca
+        kca.poll_until(
+            lambda: kca.exists(*at_home) or kca.exists(*result_next),
+            self.PORT_SCREEN_TIMEOUT,
+        )
+        if not kca.exists(*at_home) and kca.exists(*result_next):
+            Log.log_msg("Expedition result shown at port; receiving it.")
+            if kca.click_until(
+                kca.r["shipgirl"],
+                at_home,
+                per_try_wait=3,
+                max_tries=self.EXPEDITION_RESULT_MAX_CLICKS,
+                raise_on_fail=False,
+            ):
+                sts.stats.expedition.expeditions_received += 1
+                import quest.quest_core as qst
+
+                qst.quest.is_quest_dom_cache_dirty = True
+            else:
+                Log.log_warn("Expedition result screen did not close.")
+        if kca.exists(*at_home):
+            kca.receive_expedition()
+
+    def _drain_node_apis(self, timeout):
+        """Read the game APIs of a sortie; note when the port API came in."""
+        api_result = api.api.update_from_api(
+            self.COMBAT_APIS
+            | self.RESULT_APIS
+            | self.SHIPDECK_API
+            | self.EQUIP_API
+            | self.MAP_API,
+            process_all=False,
+            needed_all=False,
+            timeout=timeout,
+        )
+        if KCSAPIEnum.PORT.name in api_result:
+            self.port_reached = True
+        return api_result
+
     def _cycle_between_nodes(self, sortie_map):
         Log.log_debug_1("Between nodes.")
 
         while True:
             api_result = {"mock": "data"}
             while api_result != {}:
-                api_result = api.api.update_from_api(
-                    self.COMBAT_APIS
-                    | self.RESULT_APIS
-                    | self.SHIPDECK_API
-                    | self.EQUIP_API
-                    | self.MAP_API,
-                    process_all=False,
-                    needed_all=False,
-                    timeout=self.NODE_API_QUIET_SECONDS,
-                )
+                api_result = self._drain_node_apis(self.NODE_API_QUIET_SECONDS)
+
+            if self.port_reached:
+                # Back at port: whatever shows now (an expedition result has a
+                # "next" button too) is not a battle.
+                Log.log_debug_1("Port API received: the sortie is over.")
+                return self.NODE_TYPE_END
 
             if kca_u.kca.exists("kc", "combat|compass.png"):
                 Log.log_msg("Spinning compass.")
