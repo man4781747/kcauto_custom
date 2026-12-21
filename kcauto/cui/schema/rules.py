@@ -137,7 +137,7 @@ def validate_cross(values: Mapping[str, Any]) -> list[Issue]:
                     ("ship_rotation.enabled",),
                     t(
                         "Ship rotation profiles file not found ({files})",
-                        files=t(", ").join(ship_rotation_profiles.RULES_FILES),
+                        files=ship_rotation_profiles.RULES_FILE.replace("|", "/"),
                     ),
                 )
             )

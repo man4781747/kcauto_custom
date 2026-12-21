@@ -4,6 +4,7 @@ import config.config_core as cfg
 import ships.ships_core as shp
 from ships.ship import Ship
 import util.kca as kca_u
+from util.pyvisauto import FindFailed
 from kca_enums.damage_states import DamageStateEnum
 from kca_enums.fatigue_states import FatigueStateEnum
 from kca_enums.fleet import FleetEnum
@@ -50,15 +51,29 @@ class Fleet(object):
         for id in ship_ids:
             self.ships.append(shp.ships.get_ship_from_production_id(id))
 
-    def select(self):
+    def select(self, timeout=3, max_tries=5):
+        """Click this fleet's tab until it shows as active.
+
+        Raises:
+            FindFailed: the tab never became active.
+        """
         Log.log_debug_1(f"Selecting fleet {self.fleet_id}.")
-        kca_u.kca.click_existing("top_submenu", f"fleet|fleet_{self.fleet_id}.png")
-        while not kca_u.kca.exists(
-            "top_submenu", f"fleet|fleet_{self.fleet_id}_active.png", FLEET_ID_ICON
-        ):
-            kca_u.kca.click_existing(
-                "top_submenu", f"fleet|fleet_{self.fleet_id}.png", FLEET_ID_ICON
-            )
+
+        def tab():
+            try:
+                return kca_u.kca.find(
+                    "top_submenu", f"fleet|fleet_{self.fleet_id}.png", FLEET_ID_ICON
+                )
+            except FindFailed:
+                return None
+
+        kca_u.kca.click_until(
+            tab,
+            ("top_submenu", f"fleet|fleet_{self.fleet_id}_active.png"),
+            per_try_wait=timeout,
+            max_tries=max_tries,
+            similarity=FLEET_ID_ICON,
+        )
 
     @property
     def fleet_type(self):

@@ -34,6 +34,7 @@
   "expedition.fleet_3": [],
   "expedition.fleet_4": [],
   "expedition.fleet_preset": null,
+  "expedition.great_success_switch": false,
   "expedition.desire_oil": 350000,
   "expedition.desire_ammo": 350000,
   "expedition.desire_bauxite": 350000,
@@ -126,5 +127,13 @@
     "sorties_run:15:stop:combat"
   ],
   "ship_rotation.enabled": false,
-  "ship_rotation.profile": "akashi_repair"
+  "ship_rotation.profile": "akashi_repair",
+  "sparkle.enabled": false,
+  "sparkle.target_morale": 75,
+  "sparkle.min_level": 16,
+  "sparkle.escort_below_level": 45,
+  "sparkle.escort_level": 1,
+  "sparkle.escort_count": 2,
+  "sparkle.attack_equipment": [],
+  "sparkle.defense_equipment": []
 }

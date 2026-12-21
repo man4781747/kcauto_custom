@@ -1,4 +1,8 @@
 SLEEP_MODIFIER = 0
+# Pause after a click, before the next action (seconds, min/max). Used by
+# drivers that pace their own clicks (POI): the interaction plugin moves the
+# pointer and presses it, kcauto only waits this long afterwards.
+CLICK_AFTER_DELAY = (0.1, 0.3)
 LOOP_BREAK_SECONDS = 20
 
 MIN_JST_OFFSET = -20

@@ -52,6 +52,7 @@ class FleetCore(object):
                     else FleetEnum.EXPEDITION
                 )
             at_base = fleet_data["api_mission"][0] == 0
+            fleet._expedition_id = None if at_base else fleet_data["api_mission"][1]
             if at_base != fleet.at_base:
                 fleet.at_base = at_base
             return_time = KCTime.convert_epoch(fleet_data["api_mission"][2])

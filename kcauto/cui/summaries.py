@@ -168,6 +168,13 @@ def _ship_rotation(v: Mapping[str, Any]) -> list[Line]:
     return [(profile, "bold"), ("own file" if own else "template", "dim")]
 
 
+def _sparkle(v: Mapping[str, Any]) -> list[Line]:
+    return [
+        (f"DD Lv{v['sparkle.min_level']}+ → {v['sparkle.target_morale']}", ""),
+        (f"escorts below Lv{v['sparkle.escort_below_level']}", "dim"),
+    ]
+
+
 def _event_reset(v: Mapping[str, Any]) -> list[Line]:
     return [
         (
@@ -189,6 +196,7 @@ _SUMMARIES = {
     "scheduler": _scheduler,
     "passive_repair": _passive_repair,
     "ship_rotation": _ship_rotation,
+    "sparkle": _sparkle,
     "event_reset": _event_reset,
 }
 
