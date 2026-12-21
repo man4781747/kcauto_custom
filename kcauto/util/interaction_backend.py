@@ -18,10 +18,10 @@ its transport needs:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from random import randint
 
 from kca_enums.interaction_modes import InteractionModeEnum
 from kca_enums.scroll_directions import ScrollDirectionEnum
+from util import cursor_policy as cp
 from util.pyvisauto import ImageMatch
 
 
@@ -122,6 +122,14 @@ class InteractionBackend:
         # (region, x, y) callbacks, e.g. the click tracker.
         self.click_callback = None
         self.hover_callback = None
+        # Cursor tracking (game coordinates) for lazy parking, see
+        # util/cursor_policy.py. cursor None = unknown -> park at once.
+        self.cursor = None
+        self.pressed_rect = None  # button last clicked / hovered
+        self.park_pending = None  # parking Region waiting for a capture
+        self._park_checked = set()  # capture rects already judged clear
+        self.park_stats = {"requested": 0, "moved": 0, "skipped": 0}
+        self.points = cp.PointPicker()
         # pyvisauto's Region/Match delegate to us, so code that calls
         # region.click() directly goes through the same entry.
         ImageMatch.backend = self
@@ -178,18 +186,99 @@ class InteractionBackend:
 
     # -- io entries --------------------------------------------------------
     def capture(self, region):
+        self._resolve_park(region)
         return self.driver.capture(region)
 
+    def defers_hover(self, region):
+        """True when hover(region) will only record a parking request."""
+        return (
+            cp.park_lazy()
+            and self.mode is InteractionModeEnum.POI
+            and self.cursor is not None
+            and not getattr(region, "screen_space", False)
+            and cp.is_park_region(region)
+        )
+
     def hover(self, region, x=None, y=None):
+        if x is None and y is None and self.defers_hover(region):
+            self._clear_park()
+            self.park_pending = region
+            self.park_stats["requested"] += 1
+            return
         if x is None or y is None:
             x, y = self._pick_point(region)
+        self._clear_park()
+        self._move(region, x, y, pressed=None if cp.is_park_region(region)
+                   else cp.rect_of(region))
+
+    def _clear_park(self):
+        """Drop a pending parking request that never had to move."""
+        if self.park_pending is not None:
+            self.park_stats["skipped"] += 1
+            self._log(f"Cursor park skipped: {len(self._park_checked)} "
+                      f"capture area(s) were clear of cursor {self.cursor}.")
+        self.park_pending = None
+        self._park_checked = set()
+
+    def _move(self, region, x, y, pressed):
+        self.park_pending = None
+        self._park_checked = set()
         self.driver.hover(region, x, y)
+        self._track(region, x, y, pressed)
         if self.hover_callback:
             self.hover_callback(region, x, y)
 
+    def _track(self, region, x, y, pressed):
+        if getattr(region, "screen_space", False):
+            self.cursor = self.pressed_rect = None
+        else:
+            self.cursor, self.pressed_rect = (x, y), pressed
+
+    def _resolve_park(self, capture_region):
+        """Run a pending parking hover, but only if the cursor is in the way
+        of this capture. The request stays pending until the cursor moves."""
+        park = self.park_pending
+        if park is None:
+            return
+        if getattr(capture_region, "screen_space", False):
+            in_way = True
+            capture_rect = None
+        elif self.pressed_rect is None and self.cursor is not None and (
+            cp.contains(cp.rect_of(park), *self.cursor)
+        ):
+            # already parked here and nothing pressed since
+            in_way = False
+            capture_rect = cp.rect_of(capture_region)
+        else:
+            capture_rect = cp.rect_of(capture_region)
+            in_way = cp.cursor_in_the_way(
+                capture_rect, self.cursor, self.pressed_rect
+            )
+        if not in_way:
+            self._park_checked.add(capture_rect)
+            return
+        x, y = cp.choose_park_point(
+            cp.rect_of(park), self.cursor, capture_rect, self.pressed_rect
+        )
+        self.park_stats["moved"] += 1
+        self._log(f"Cursor park: {self.cursor} -> ({x}, {y}) before capture "
+                  f"{capture_rect}.")
+        self._move(park, x, y, pressed=None)
+
+    @staticmethod
+    def _log(msg):
+        try:
+            from util.logger import Log
+
+            Log.log_debug_2(msg)
+        except Exception:
+            pass
+
     def click(self, region, pad=(0, 0, 0, 0)):
         x, y = self._pick_point(region, pad)
+        self._clear_park()
         self.driver.click(region, x, y, pad)
+        self._track(region, x, y, self._padded_rect(region, pad))
         if self.click_callback:
             self.click_callback(region, x, y)
 
@@ -199,20 +288,26 @@ class InteractionBackend:
         if direction not in (ScrollDirectionEnum.UP, ScrollDirectionEnum.DOWN):
             raise ValueError(f"Unsupported scroll direction: {direction}")
         x, y = self._pick_point(region, pad)
+        self._clear_park()
         self.driver.scroll(region, x, y, pad, direction, amount)
+        self._track(region, x, y, self._padded_rect(region, pad))
 
     def drag(self, start, end, pad=(0, 0, 0, 0)):
         start_pt = self._pick_point(start, pad)
         end_pt = self._pick_point(end, pad)
+        self._clear_park()
         self.driver.drag(start, start_pt, end, end_pt, pad)
+        self._track(end, *end_pt, self._padded_rect(end, pad))
 
     @staticmethod
-    def _pick_point(region, pad=(0, 0, 0, 0)):
-        """Random point inside region, in the region's own coordinate space.
+    def _padded_rect(region, pad=(0, 0, 0, 0)):
+        """(x, y, w, h) of region after the (x1, y1, x2, y2) corner pad."""
+        x, y = int(region.x + pad[0]), int(region.y + pad[1])
+        w = int(region.x + region.w + pad[2]) - x
+        h = int(region.y + region.h + pad[3]) - y
+        return (x, y, w, h)
 
-        pad is an (x1, y1, x2, y2) offset applied to the top-left and
-        bottom-right corners respectively.
-        """
-        x = randint(region.x + pad[0], region.x + region.w + pad[2])
-        y = randint(region.y + pad[1], region.y + region.h + pad[3])
-        return x, y
+    def _pick_point(self, region, pad=(0, 0, 0, 0)):
+        """Point inside region (after pad), in the region's own coordinate
+        space. Shape is set by cursor_policy.CLICK_POINT."""
+        return self.points.pick(self._padded_rect(region, pad))

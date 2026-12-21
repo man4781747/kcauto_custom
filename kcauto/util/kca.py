@@ -372,11 +372,16 @@ class Kca(object):
 
         Log.log_debug_1(f"Hovering over region: {region}")
 
-        self.sleep()
-
         r = coordinate_system.coor.get_region(region)
-        self.interaction.hover(r)
+        defers = getattr(self.interaction, "defers_hover", None)
+        if defers is not None and defers(r):
+            # parking request only: the backend moves the cursor right before
+            # a capture that needs it (util/cursor_policy.py), no waits here
+            self.interaction.hover(r)
+            return
 
+        self.sleep()
+        self.interaction.hover(r)
         self.sleep()
 
     def click(self, region, pad=(0, 0, 0, 0)):
