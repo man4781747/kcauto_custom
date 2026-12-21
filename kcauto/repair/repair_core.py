@@ -1,4 +1,5 @@
 import os
+import sys
 from datetime import datetime, timedelta
 from util.pyvisauto import Region
 
@@ -15,6 +16,7 @@ import stats.stats_core as sts
 import util.kca as kca_u
 from kca_enums.damage_states import DamageStateEnum
 from kca_enums.kcsapi_paths import KCSAPIEnum
+from util.json_data import JsonData
 from util.kc_time import KCTime
 from util.logger import Log
 
@@ -123,9 +125,86 @@ class RepairCore(object):
     DOCK_BUCKET_CONFIRM_ASSET = "repair|repair_confirm_2.png"
     DOCK_BUCKET_TRIES = 8  # about 8 s for the dock animation to end
 
+    # sparkle ships that left fleet 1 still count as sparkle ships until they
+    # are repaired; kept on disk so a restart does not forget them
+    SPARKLE_SHIPS_FILE = "data|temp|repair_sparkle_ships.json"
+
     def __init__(self):
         self.docks = []
         self._warned_missing_dock_bucket = False
+        self._sparkle_ids = None  # loaded on first use
+
+    # ------------------------------------------------------------------ #
+    # sparkle ships
+    # ------------------------------------------------------------------ #
+
+    @property
+    def sparkle_ship_ids(self):
+        """Production ids of the ships handled as sparkle ships."""
+        if self._sparkle_ids is None:
+            try:
+                self._sparkle_ids = {
+                    int(pid) for pid in JsonData.load_json(self.SPARKLE_SHIPS_FILE)
+                }
+            except (OSError, ValueError, TypeError):
+                self._sparkle_ids = set()
+        return self._sparkle_ids
+
+    def _set_sparkle_ship_ids(self, ids):
+        if ids == self.sparkle_ship_ids:
+            return
+        self._sparkle_ids = set(ids)
+        try:
+            JsonData.dump_json(sorted(self._sparkle_ids), self.SPARKLE_SHIPS_FILE)
+        except OSError as e:
+            Log.log_warn(f"Could not save the sparkle ships to repair: {e}")
+
+    @staticmethod
+    def _sparkle_member_ids():
+        """Ships the sparkle module has in fleet 1 now. Read through
+        sys.modules: sparkle imports this module, not the other way round."""
+        module = sys.modules.get("sparkle.sparkle_core")
+        sparkle = getattr(module, "sparkle", None)
+        return set(getattr(sparkle, "member_ids", None) or ())
+
+    def _refresh_sparkle_ships(self, extra=()):
+        """Remember the sparkle module's ships (and extra ones); forget those
+        that are gone, joined fleets 2-4, or are out of a dock and need no
+        more repair."""
+        members = self._sparkle_member_ids()
+        ids = set(self.sparkle_ship_ids) | members | set(extra)
+        under_repair = set(self.ships_under_repair)
+        fleets = flt.fleets.fleets.get(flt.fleets.ACTIVE_FLEET_KEY, {})
+        in_other_fleets = {
+            ship.production_id
+            for fleet_id, fleet in fleets.items()
+            if fleet_id != 1
+            for ship in fleet.ships
+        }
+        threshold = min(
+            DamageStateEnum(cfg.config.passive_repair.repair_threshold),
+            DamageStateEnum(cfg.config.passive_repair.sparkle_threshold),
+        )
+        keep = set()
+        for pid in ids:
+            ship = shp.ships.ship_pool.get(pid)
+            if ship is None or pid in in_other_fleets:
+                continue
+            if pid in members or pid in under_repair or ship.damage >= threshold:
+                keep.add(pid)
+        self._set_sparkle_ship_ids(keep)
+        return keep
+
+    @property
+    def _sparkle_bucket_limit(self):
+        return timedelta(minutes=cfg.config.passive_repair.sparkle_bucket_minutes)
+
+    @property
+    def _sparkle_max_docks(self):
+        """Docks sparkle ships may take: the setting, leaving one to others."""
+        return max(
+            0, min(cfg.config.passive_repair.sparkle_max_docks, self.docks_count - 1)
+        )
 
     def goto(self):
         nav.navigate.to("repair")
@@ -286,8 +365,14 @@ class RepairCore(object):
         return timedelta(minutes=cfg.config.passive_repair.expedition_bucket_minutes)
 
     def _wants_bucket(self, ship, context):
-        """Rule A, and the expedition limit (bucket count aside)."""
+        """Rule A, the expedition limit and the sparkle rule (bucket count
+        aside)."""
         repair_time = ship.repair_time_delta
+        if context == self.CONTEXT_SPARKLE:
+            return (
+                ship.damage >= DamageStateEnum(cfg.config.passive_repair.sparkle_bucket_threshold)
+                and repair_time > self._sparkle_bucket_limit
+            )
         if context == self.CONTEXT_EXPEDITION and repair_time > self._expedition_bucket_limit:
             return True
         return repair_time > self._repair_timelimit
@@ -326,8 +411,13 @@ class RepairCore(object):
             for dock in self.docks
             if dock.is_open and dock.dock_id not in busy
         ]
+        sparkle_ids = set(self.sparkle_ship_ids)
+        sparkle_max = self._sparkle_max_docks
         actions = []
         seen = set()
+
+        def sparkle_docks():
+            return sum(1 for sid, _ in busy.values() if sid in sparkle_ids)
 
         for ship, context in queue:
             if ship.production_id in seen:
@@ -339,6 +429,8 @@ class RepairCore(object):
                 break
             if context == self.CONTEXT_PASSIVE and len(free_ids) <= reserve_for_passive:
                 continue
+            if context == self.CONTEXT_SPARKLE:
+                sparkle_ids.add(ship.production_id)
 
             can_bucket = buckets > threshold
             repair_time = ship.repair_time_delta
@@ -354,12 +446,29 @@ class RepairCore(object):
             else:
                 limit = self._repair_timelimit
                 limit_name = "time limit"
+            if context == self.CONTEXT_SPARKLE:
+                limit = self._sparkle_bucket_limit
+                limit_name = (
+                    "sparkle limit (from damage "
+                    f"{cfg.config.passive_repair.sparkle_bucket_threshold})"
+                )
             if use_bucket:
                 reason = f"over the {limit_name} {KCTime.timedelta_to_str(limit)}"
             elif wants_bucket:
                 reason = f"over the {limit_name} but {buckets} buckets <= reserve {threshold}"
+            elif context == self.CONTEXT_SPARKLE:
+                reason = f"not over the {limit_name} {KCTime.timedelta_to_str(limit)}"
             else:
                 reason = f"within the {limit_name} {KCTime.timedelta_to_str(limit)}"
+
+            # sparkle ships take at most sparkle_max docks; one bucketed at
+            # once does not keep a dock
+            if (
+                context == self.CONTEXT_SPARKLE
+                and not use_bucket
+                and sparkle_docks() >= sparkle_max
+            ):
+                continue
 
             if (
                 not use_bucket
@@ -373,14 +482,20 @@ class RepairCore(object):
                 continue
 
             # rule B on the ship going in: it takes the last free dock and its
-            # repair is the longest of all
+            # repair is the longest of the docks rule B may pick (sparkle
+            # ships are never picked)
             if (
                 not use_bucket
                 and can_bucket
                 and keep_free
+                and context != self.CONTEXT_SPARKLE
                 and len(free_ids) == 1
                 and repair_time > keep_free_min
-                and all(repair_time >= left for _, left in busy.values())
+                and all(
+                    repair_time >= left
+                    for sid, left in busy.values()
+                    if sid not in sparkle_ids
+                )
             ):
                 use_bucket = True
                 reason = "last free dock and the longest repair: keeps one dock free"
@@ -395,8 +510,9 @@ class RepairCore(object):
             busy[free_ids.pop(0)] = (ship.production_id, repair_time)
 
             # rule B on a dock already repairing
-            if not free_ids and keep_free and buckets > threshold:
-                dock_id, (ship_id, left) = max(busy.items(), key=lambda d: d[1][1])
+            candidates = [d for d in busy.items() if d[1][0] not in sparkle_ids]
+            if not free_ids and keep_free and buckets > threshold and candidates:
+                dock_id, (ship_id, left) = max(candidates, key=lambda d: d[1][1])
                 if left > keep_free_min:
                     actions.append(
                         RepairAction(
@@ -428,8 +544,20 @@ class RepairCore(object):
         if com.combat.enabled or pvp.pvp.enabled:
             queue += [(s, self.CONTEXT_COMBAT) for s in self._combat_ships_to_repair()]
         if cfg.config.passive_repair.enabled:
+            sparkle_ids = self._refresh_sparkle_ships()
+            idle = self._passive_ships_to_repair()
             queue += [
-                (s, self.CONTEXT_PASSIVE) for s in self._passive_ships_to_repair()
+                (s, self.CONTEXT_PASSIVE)
+                for s in idle
+                if s.production_id not in sparkle_ids
+            ]
+            # sparkle ships that left fleet 1: shortest repair first
+            queue += [
+                (s, self.CONTEXT_SPARKLE)
+                for s in sorted(
+                    (s for s in idle if s.production_id in sparkle_ids),
+                    key=lambda s: s.repair_time_delta,
+                )
             ]
         return self._run(self.plan(queue)) > 0
 
@@ -480,7 +608,11 @@ class RepairCore(object):
         for ship in ships:
             if ship.production_id in under_repair:
                 result[ship.production_id] = self._complete_time_of(ship.production_id)
-        damaged = self._damaged(ships, threshold, under_repair)
+        damaged = sorted(
+            self._damaged(ships, threshold, under_repair),
+            key=lambda s: s.repair_time_delta,
+        )
+        self._refresh_sparkle_ships(extra=[s.production_id for s in damaged])
         for ship in damaged:
             result[ship.production_id] = None
         if not damaged or not self.docks_are_available:

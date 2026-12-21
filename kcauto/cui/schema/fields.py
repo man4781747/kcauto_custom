@@ -765,8 +765,35 @@ _FIELDS: tuple[Field, ...] = (
         "passive_repair.sparkle_threshold",
         3,
         "Sparkle repair damage level",
-        "Sparkle ships are repaired from this damage level (1-4).",
+        "Sparkle ships sent by the sparkle module are repaired from this damage level (1-4); "
+        "sparkle ships that left fleet 1 use the passive repair level.",
         min=1,
+        max=4,
+    ),
+    _int(
+        "passive_repair.sparkle_bucket_threshold",
+        3,
+        "Sparkle bucket damage level",
+        "A sparkle ship gets a bucket only from this damage level (1-4), and only when its "
+        "repair is longer than the sparkle bucket minutes; the repair time limit does not apply.",
+        min=1,
+        max=4,
+    ),
+    _int(
+        "passive_repair.sparkle_bucket_minutes",
+        60,
+        "Sparkle bucket after (min)",
+        "A sparkle ship at or over the sparkle bucket damage level gets a bucket when its repair "
+        "takes longer than this.",
+        min=0,
+    ),
+    _int(
+        "passive_repair.sparkle_max_docks",
+        3,
+        "Docks for sparkle ships",
+        "Sparkle ships take at most this many docks (shortest repair first); at least one dock is "
+        "always left to other ships.",
+        min=0,
         max=4,
     ),
     # --------------------------- ship_rotation --------------------------- #

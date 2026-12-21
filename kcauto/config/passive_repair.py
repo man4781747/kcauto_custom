@@ -21,6 +21,9 @@ class ConfigPassiveRepair(ConfigBase):
     _expedition_threshold = DamageStateEnum.MINOR
     _expedition_bucket_minutes = 30
     _sparkle_threshold = DamageStateEnum.MODERATE
+    _sparkle_bucket_threshold = DamageStateEnum.MODERATE
+    _sparkle_bucket_minutes = 60
+    _sparkle_max_docks = 3
 
     def __init__(self, config):
         super().__init__(config)
@@ -39,6 +42,13 @@ class ConfigPassiveRepair(ConfigBase):
             "passive_repair.expedition_bucket_minutes", 30
         )
         self.sparkle_threshold = config.get("passive_repair.sparkle_threshold", 3)
+        self.sparkle_bucket_threshold = config.get(
+            "passive_repair.sparkle_bucket_threshold", 3
+        )
+        self.sparkle_bucket_minutes = config.get(
+            "passive_repair.sparkle_bucket_minutes", 60
+        )
+        self.sparkle_max_docks = config.get("passive_repair.sparkle_max_docks", 3)
 
     @staticmethod
     def _bool(value, name):
@@ -145,3 +155,32 @@ class ConfigPassiveRepair(ConfigBase):
     @sparkle_threshold.setter
     def sparkle_threshold(self, value):
         self._sparkle_threshold = self._damage(value, "sparkle threshold")
+
+    @property
+    def sparkle_bucket_threshold(self):
+        """A sparkle ship gets a bucket only from this damage level..."""
+        return self._sparkle_bucket_threshold
+
+    @sparkle_bucket_threshold.setter
+    def sparkle_bucket_threshold(self, value):
+        self._sparkle_bucket_threshold = self._damage(value, "sparkle bucket threshold")
+
+    @property
+    def sparkle_bucket_minutes(self):
+        """...and when its repair takes longer than this (rule A does not apply)."""
+        return self._sparkle_bucket_minutes
+
+    @sparkle_bucket_minutes.setter
+    def sparkle_bucket_minutes(self, value):
+        self._sparkle_bucket_minutes = self._minutes(value, "sparkle bucket minutes")
+
+    @property
+    def sparkle_max_docks(self):
+        """Docks sparkle ships may take at most; one dock is always left to others."""
+        return self._sparkle_max_docks
+
+    @sparkle_max_docks.setter
+    def sparkle_max_docks(self, value):
+        if type(value) is not int or not 0 <= value <= 4:
+            raise ValueError("Specified value for sparkle max docks is not 0-4.")
+        self._sparkle_max_docks = value
