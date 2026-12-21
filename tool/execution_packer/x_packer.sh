@@ -45,10 +45,15 @@ SRC_CUI="../../kcauto/kcauto_cui.py"
 rm -f "${ROOT_PATH}kcauto_cui"
 
 echo "Building Launcher: kcauto_cui..."
-# theme.tcss and locales/*.json are read relative to the cui package, so they go to the "cui" folder inside the bundle
+# theme.tcss and locales/*.json are read relative to the cui package, so they go to the "cui" folder inside the bundle.
+# cui/locales is optional (the editor falls back to English without it), so only bundle it when it exists.
+CUI_LOCALES_DATA=()
+if [ -d "../../kcauto/cui/locales" ]; then
+	CUI_LOCALES_DATA=(--add-data "../../kcauto/cui/locales:cui/locales")
+fi
 python -m PyInstaller -F --clean $SRC_CUI -p ../../kcauto/ -p $PYTHON_SITE_PACKAGE --distpath $ROOT_PATH --name "kcauto_cui" \
 	--add-data "../../kcauto/cui/theme.tcss:cui" \
-	--add-data "../../kcauto/cui/locales:cui/locales" \
+	"${CUI_LOCALES_DATA[@]}" \
 	--collect-all textual
 
 # ---------------------------------------------------------

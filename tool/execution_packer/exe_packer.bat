@@ -55,10 +55,13 @@ set "src_cui=..\..\kcauto\kcauto_cui.py"
 set "icon_path=..\..\assets\cui\bot.ico"
 
 echo Building Launcher: kcauto_cui with icon...
+:: cui\locales 是選用的（沒有時編輯器用英文），存在才打包
+set "cui_locales_data="
+if exist "..\..\kcauto\cui\locales\" set "cui_locales_data=--add-data ..\..\kcauto\cui\locales;cui\locales"
 :: 加入 --icon "%icon_path%"
 python -m PyInstaller -F --clean --icon "%icon_path%" %src_cui% -p ..\..\kcauto\ -p %python_site_package% --distpath %ROOT_PATH% --name "kcauto_cui" ^
     --add-data "..\..\kcauto\cui\theme.tcss;cui" ^
-    --add-data "..\..\kcauto\cui\locales;cui\locales" ^
+    %cui_locales_data% ^
     --collect-all textual
 
 :: ---------------------------------------------------------
