@@ -14,6 +14,7 @@ from config.quest import ConfigQuest
 from config.factory import ConfigFactory
 from config.scheduler import ConfigScheduler
 from config.ship_rotation import ConfigShipRotation
+from config.sparkle import ConfigSparkle
 from util.json_data import JsonData
 from util.logger import Log
 
@@ -27,6 +28,7 @@ class Config(object):
     combat = None
     event_reset = None
     ship_rotation = None
+    sparkle = None
     passive_repair = None
     quest = None
     factory = None
@@ -70,6 +72,7 @@ class Config(object):
             new_combat = ConfigCombat(config_json)
             new_event_reset = ConfigEventReset(config_json)
             new_ship_rotation = ConfigShipRotation(config_json)
+            new_sparkle = ConfigSparkle(config_json)
             new_passive_repair = ConfigPassiveRepair(config_json)
             new_quest = ConfigQuest(config_json)
             new_factory = ConfigFactory(config_json)
@@ -93,6 +96,7 @@ class Config(object):
             self.combat = new_combat
             self.event_reset = new_event_reset
             self.ship_rotation = new_ship_rotation
+            self.sparkle = new_sparkle
             self.passive_repair = new_passive_repair
             self.quest = new_quest
             self.factory = new_factory

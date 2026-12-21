@@ -61,6 +61,10 @@ class InteractionDriver(ABC):
     def on_game_located(self):
         """Called after coor.game_x/game_y are up to date."""
 
+    # True when click() already waits CLICK_AFTER_DELAY itself, so callers
+    # (kca.click, list paging) skip their own pre/post click sleeps.
+    paces_clicks = False
+
     # -- io ----------------------------------------------------------------
     @abstractmethod
     def capture(self, region):

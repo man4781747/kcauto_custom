@@ -16,7 +16,7 @@ import api.api_listener as api_listener
 import args.args_core as arg
 import config.config_core as cfg
 import util.coordinate_system as coordinate_system
-from constants import API_URL, GAME_H, GAME_W, POI_URL_POSTFIX
+from constants import API_URL, CLICK_AFTER_DELAY, GAME_H, GAME_W, POI_URL_POSTFIX
 from kca_enums.actions import ActionEnum
 from util import poi_plugins
 from util.interaction_backend import InteractionDriver
@@ -323,14 +323,16 @@ class PoiDriver(InteractionDriver):
         self._client().hover(x, y)
         self.owner.sleep()
 
+    paces_clicks = True
+
     def click(self, region, x, y, pad):
         self._require_game_space(region)
         self._overlay(region, pad)
-        client = self._client()
-        client.hover(x, y)
-        self.owner.sleep()
-        client.click(x, y)
-        self.owner.sleep()
+        # The plugin's click moves the pointer, then presses it; no separate
+        # hover + sleep beforehand.
+        self._client().click(x, y)
+        low, high = CLICK_AFTER_DELAY
+        self.owner.sleep(low, high - low)
         region._captured = None
 
     def scroll(self, region, x, y, pad, direction, amount):

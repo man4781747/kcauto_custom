@@ -56,6 +56,7 @@ _MODULE_KEYS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("factory", "f", BOTH),
     ("passive_repair", "r", BOTH),
     ("ship_rotation", "h", BOTH),
+    ("sparkle", "k", BOTH),
     ("event_reset", "v", BOTH),
     ("general", "g", BOTH),
     ("other", "o", (EDITOR,)),

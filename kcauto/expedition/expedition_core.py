@@ -1,4 +1,4 @@
-from util.pyvisauto import Region
+from util.pyvisauto import Region, FindFailed
 from random import choice
 import copy
 
@@ -30,6 +30,7 @@ from kca_enums.ship_types import ShipTypeEnum
 from kca_enums.resources import ResourceEnum
 from kca_enums.scroll_directions import ScrollDirectionEnum
 from expedition.auto_ranking import rank_expeditions
+import expedition.great_success as gs
 from util.core_base import CoreBase
 from util.logger import Log
 from util.json_data import JsonData
@@ -95,6 +96,9 @@ class ExpeditionCore(CoreBase):
         super().__init__()
         self.timer = Timer()
         self.generated_expedition_fleets = {}
+        # great success switch: fleet id -> Fleet to make up / expedition to send
+        self.great_success_fleets: dict[int, Fleet] = {}
+        self.great_success_exp_for_fleet: dict[int, ExpeditionEnum] = {}
         self.exp_data = JsonData.load_json("data|expedition|expedition.json")
         self.prerequisite_table = JsonData.load_json(
             "data|expedition|expedition_unlock_table.json"
@@ -135,8 +139,7 @@ class ExpeditionCore(CoreBase):
     def is_fleetswitch_needed(self):
         if cfg.config.expedition.fleet_preset == "auto":
             return True
-        else:
-            return False
+        return len(self.great_success_fleets) > 0
 
     def _build_exp_ship_pool(self):
         exp_ship_pool = {
@@ -280,6 +283,184 @@ class ExpeditionCore(CoreBase):
         else:
             # some assign failed
             return False
+
+    def plan_great_success_fleets(self):
+        """
+        Great success switch (expedition.great_success_switch, not in auto mode).
+
+        For each fleet about to be sent, pick its expedition and look for the cheapest
+        sparkled fleet that reaches the highest great success rate (100 % with 6
+        sparkled ships). A fleet whose plan is better than what it has now is made up
+        again: the ships that do not fit leave, the new ships come in and the fleet
+        is given landing craft. A fleet that cannot be improved is sent as it is.
+        Fills ``great_success_fleets`` and ``great_success_exp_for_fleet``.
+        """
+        self.great_success_fleets = {}
+        self.great_success_exp_for_fleet = {}
+
+        active_fleets = flt.fleets.fleets[flt.fleets.ACTIVE_FLEET_KEY]
+        to_send = [fleet.fleet_id for fleet in self.fleets_to_send]
+
+        # ships already in a fleet stay where they are: a fleet may only use free
+        # ships and its own, so a fleet that is sent as it is never loses a ship
+        busy_ids = set()
+        for fleet_id in range(1, 5):
+            if fleet_id not in active_fleets:
+                continue
+            busy_ids.update(
+                ship.production_id for ship in active_fleets[fleet_id].ships
+            )
+
+        free_pool = [
+            ship
+            for ships in self._build_exp_ship_pool().values()
+            for ship in ships
+            if ship.production_id not in busy_ids
+        ]
+        taken_ids = set()
+        planned_ships = {}
+
+        for fleet_id in to_send:
+            self.great_success_exp_for_fleet[fleet_id] = choice(
+                cfg.config.expedition.expeditions_for_fleet(fleet_id)
+            )
+
+        # when sparkled ships run short, the expedition that brings the most
+        # resources per hour picks first (user decision)
+        def income(fleet_id):
+            exp = self.great_success_exp_for_fleet[fleet_id]
+            return gs.income_per_hour(self.get_expedition_static_data(exp))
+
+        to_send.sort(key=income, reverse=True)
+
+        for fleet_id in to_send:
+            expedition = self.great_success_exp_for_fleet[fleet_id]
+            plan = self._plan_great_success_fleet(
+                fleet_id, expedition, active_fleets[fleet_id], free_pool, taken_ids
+            )
+            if plan is None:
+                continue
+            taken_ids.update(plan.ship_ids)
+            planned_ships[fleet_id] = plan.ships
+
+        if not planned_ships:
+            return
+
+        landing_craft = self._count_free_landing_craft(active_fleets, planned_ships)
+        for fleet_id, ships in planned_ships.items():
+            fleet = Fleet(fleet_id, FleetEnum.EXPEDITION_PRESET, False)
+            for ship in ships:
+                temp_ship = copy.deepcopy(ship)
+                temp_ship.equipments = []
+                if temp_ship.slot_ex is not None:
+                    temp_ship.slot_ex = Equipment()
+                fleet.add_ship(temp_ship)
+            landing_craft = self._give_landing_craft(fleet.ships, landing_craft)
+            self.great_success_fleets[fleet_id] = fleet
+
+    def _plan_great_success_fleet(
+        self, fleet_id, expedition, current_fleet, free_pool, taken_ids
+    ):
+        """The plan for one fleet, or None when the fleet should be sent as it is."""
+        name = expedition.display_name
+        exp_data = self.get_expedition_static_data(expedition)
+        if exp_data is None:
+            Log.log_debug_1(
+                f"Great success: no data for {name}, fleet {fleet_id} kept."
+            )
+            return None
+        if gs.gs_type(expedition.value) != gs.GS_TYPE_NORMAL:
+            Log.log_msg(
+                f"Great success: {name} is a {gs.gs_type(expedition.value)} type "
+                f"expedition, not supported yet. Fleet {fleet_id} kept."
+            )
+            return None
+        if exp_data.get("reqDrum", 0) > 0:
+            Log.log_msg(
+                f"Great success: {name} needs drums, not supported yet. "
+                f"Fleet {fleet_id} kept."
+            )
+            return None
+
+        current_ships = list(current_fleet.ships)
+        current_ids = {ship.production_id for ship in current_ships}
+        current_rate = gs.normal_gs_rate(current_ships)
+
+        candidates = [ship for ship in free_pool if ship.production_id not in taken_ids]
+        pool_ids = {ship.production_id for ship in candidates}
+        for ship in current_ships:  # the fleet's own ships may stay
+            if ship.production_id in pool_ids or ship.production_id in taken_ids:
+                continue
+            if ship.damage is DamageStateEnum.HEAVY:
+                continue
+            if ship.production_id in rep.repair.ships_under_repair:
+                continue
+            candidates.append(ship)
+
+        plan = gs.plan_normal_fleet(
+            exp_data, candidates, current_ids, shp.ships.get_ship_family_id
+        )
+
+        if plan is None:
+            Log.log_msg(
+                f"Great success: not enough sparkled ships for {name}, "
+                f"fleet {fleet_id} sent as it is ({current_rate:.0f}%)."
+            )
+            return None
+        if plan.rate <= current_rate:
+            Log.log_msg(
+                f"Great success: fleet {fleet_id} already at {current_rate:.0f}% "
+                f"for {name}, kept."
+            )
+            return None
+        if set(plan.ship_ids) == current_ids:
+            return None
+
+        Log.log_success(
+            f"Great success: fleet {fleet_id} -> {name} with {len(plan.ships)} "
+            f"sparkled ships ({current_rate:.0f}% -> {plan.rate:.0f}%): "
+            f"{[ship.name_jp for ship in plan.ships]}"
+        )
+        return plan
+
+    def _count_free_landing_craft(self, active_fleets, planned_ships):
+        """Landing craft not held by a fleet that keeps its ships."""
+        count = sum(
+            1
+            for equipment in equ.equipment.equipment_pool[equ.equipment.ID]
+            if equipment.model_id == EXPEDITION_LANDING_CRAFT_MODEL_ID
+        )
+        for fleet_id in range(1, 5):
+            if fleet_id in planned_ships or fleet_id not in active_fleets:
+                continue
+            for ship in active_fleets[fleet_id].ships:
+                count -= sum(
+                    1
+                    for equipment in ship.equipments
+                    if equipment.model_id == EXPEDITION_LANDING_CRAFT_MODEL_ID
+                )
+        return max(count, 0)
+
+    def _give_landing_craft(self, ships, available, wanted=4):
+        """Load up to ``wanted`` landing craft on the ships that can carry them, as auto mode does."""
+        lc_models = [EXPEDITION_LANDING_CRAFT_MODEL_ID, 193]
+        for ship in ships:
+            if wanted <= 0 or available <= 0:
+                break
+            if len(
+                equ.equipment.is_available_equipments(
+                    ship, [Equipment(model_id=model_id) for model_id in lc_models]
+                )
+            ) != len(lc_models):
+                continue
+            count = min(wanted, ship.slot_num, available)
+            ship.equipments = [
+                Equipment(model_id=EXPEDITION_LANDING_CRAFT_MODEL_ID)
+                for _ in range(count)
+            ]
+            wanted -= count
+            available -= count
+        return available
 
     def _assign_ship(
         self,
@@ -806,6 +987,9 @@ class ExpeditionCore(CoreBase):
                 )
             ):
                 expedition = self.exp_for_fleet[fleet.fleet_id]
+            elif fleet.fleet_id in self.great_success_exp_for_fleet:
+                # the expedition the fleet was made up for
+                expedition = self.great_success_exp_for_fleet[fleet.fleet_id]
             else:
                 expedition = choice(
                     cfg.config.expedition.expeditions_for_fleet(fleet.fleet_id)
@@ -848,11 +1032,26 @@ class ExpeditionCore(CoreBase):
                         f"Specified expedition {expedition.expedition} is not unlocked."
                     )
 
+    @property
+    def _expedition_list_region(self):
+        return Region(190, 244, 520, self.NUM_VISIBLE_EXPEDITONS * 45)
+
     def _select_world(self, expedition: ExpeditionEnum):
-        kca_u.kca.click_existing("lower", f"expedition|e_world_{expedition.world}.png")
+        # No asset marks the active world tab, so watch the list instead: it
+        # redraws when the world changes. Already on that world nothing
+        # changes, hence the short timeout and no error.
+        kca = kca_u.kca
+        before = kca.snapshot(self._expedition_list_region)
+        if kca.click_existing("lower", f"expedition|e_world_{expedition.world}.png"):
+            if not kca.wait_region_change(
+                self._expedition_list_region, before, timeout=1.5, raise_on_fail=False
+            ):
+                Log.log_debug_1(
+                    f"Expedition list unchanged after world {expedition.world} tab "
+                    "(already on it?)."
+                )
 
     def _select_expedition(self, expedition: ExpeditionEnum):
-        kca_u.kca.sleep(0.1)
         expedition_list = self.available_expeditions_per_world[expedition.world]
         index = expedition_list.index(expedition)
         if index >= self.NUM_VISIBLE_EXPEDITONS:
@@ -868,13 +1067,43 @@ class ExpeditionCore(CoreBase):
         expedition_list_region = Region(190, 244 + (true_index * 45), 520, 35)
         kca_u.kca.click(expedition_list_region)
         kca_u.kca.r["top"].hover()
-        kca_u.kca.sleep(0.5)
+
+    def _click_sortie_select(self, fleet: flt.Fleet):
+        """Click the select button of the expedition detail panel and wait
+        for the fleet select panel. False if there is no select button (the
+        expedition is already underway)."""
+        kca = kca_u.kca
+        try:
+            # the detail panel of the clicked row brings the button
+            match = kca.wait("lower_right", "global|sortie_select.png", 3)
+        except FindFailed:
+            return False
+        tab = f"fleet|fleet_{fleet.fleet_id}"
+        kca.click_and_wait(
+            match,
+            expect=[("top_submenu", f"{tab}.png"), ("top_submenu", f"{tab}_active.png")],
+            timeout=5,
+            # never clicked twice: the dispatch button of the fleet panel
+            # sits where the select button was
+            retries=0,
+        )
+        return True
 
     def _dispatch_expedition(self, fleet: flt.Fleet, expedition: ExpeditionEnum):
-        if kca_u.kca.click_existing("lower_right", "global|sortie_select.png"):
-            kca_u.kca.sleep(1)  # wait for fleet select panel anime to finish
+        kca = kca_u.kca
+        if self._click_sortie_select(fleet):
+            kca.wait_region_stable("top_submenu", timeout=2)  # panel slide-in
             fleet.select()
-            kca_u.kca.r["top"].hover()
+            kca.r["top"].hover()
+            # fleet panel drawn: dispatch button, or the resupply fairy
+            kca.wait_any(
+                [
+                    ("lower_right", "expedition|expedition_dispatch.png"),
+                    ("lower_right", "resupply|expedition_resupply_fairy.png"),
+                ],
+                timeout=3,
+                raise_on_fail=False,
+            )
 
             if fleet.needs_resupply and res.resupply.exp_provisional_enabled in (
                 True,

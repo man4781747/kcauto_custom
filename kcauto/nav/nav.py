@@ -2,6 +2,7 @@ from util.pyvisauto import Region, FindFailed
 from random import randint, choice
 
 import nav.nodes as nodes
+import nav.page_path as page_path
 import util.kca as kca_u
 from util.logger import Log
 
@@ -306,6 +307,39 @@ class NavigateList(object):
         # logic that fires off the series of _change_page method calls to
         # navigate to the desired target page from the current page
 
+        if op_mode != cls.OP_MODE_QUEST and target_page != current_page:
+            # Fewest clicks over every button of the bar (page_path models the
+            # same bar behaviour the greedy walk below assumes).
+            kind = (
+                page_path.THREE_DIGIT
+                if op_mode == cls.OP_MODE_EQUIPMENT_SHIP
+                else page_path.FIVE_DIGIT
+            )
+            try:
+                path = page_path.shortest_path(
+                    kind, page_count, current_page, target_page
+                )
+            except ValueError as e:
+                # The caller's page bookkeeping is off (e.g. the list is not
+                # loaded yet, or current_page was left over from another
+                # list), so the real current page is unknown.
+                Log.log_warn(f"Page navigation fallback: {e}.")
+                path = None
+            if path is not None:
+                for button in path:
+                    cls._change_page(button, op_mode)
+            elif kind == page_path.FIVE_DIGIT and target_page == 1:
+                # 'first' always lands on page 1; the bar may not change if
+                # the list already shows page 1.
+                cls._change_page("first", op_mode, allow_unchanged=True)
+            else:
+                fixed_count = max(page_count, current_page, target_page, 1)
+                for button in page_path.shortest_path(
+                    kind, fixed_count, max(current_page, 1), target_page
+                ):
+                    cls._change_page(button, op_mode, allow_unchanged=True)
+            current_page = target_page
+
         if op_mode == cls.OP_MODE_EQUIPMENT_SHIP:
             # no "first", "last" button in equipment ship list, 3 digits at once only, use 1, 2, 3 in _change_page
             while target_page != current_page:
@@ -377,11 +411,13 @@ class NavigateList(object):
                             current_page += 1
                         else:
                             current_page += 5
-        kca_u.kca.sleep(0.5)
+        # each _change_page already waited for the page to change
+        if not kca_u.kca.clicks_paced_by_driver:
+            kca_u.kca.sleep(0.5)
         return current_page
 
     @classmethod
-    def _change_page(cls, target, mode):
+    def _change_page(cls, target, mode, allow_unchanged=False):
         """Method that clicks on the arrow and page number navigation at the
         bottom of the ship list. 'first', 'prev', 'next', 'last' targets will
         click their respective arrow buttons, while an int target between 1 and
@@ -399,11 +435,49 @@ class NavigateList(object):
         y_start = cls.REGION[mode][target][1]
 
         if type(target) is str and target.isdigit():
-            Region(x_start, y_start, 16, 15).click()
+            button = Region(x_start, y_start, 16, 15)
         else:
-            Region(x_start, y_start, 10, 15).click()
+            button = Region(x_start, y_start, 10, 15)
 
-        kca_u.kca.sleep(0.5)
+        # The page bar always looks different once the page has changed
+        # (other numbers, or another one highlighted), so wait for that
+        # instead of a fixed sleep. Page numbers, first and last can be
+        # clicked again safely; prev/next cannot (a second click would move
+        # another step), so those are not repeated.
+        bar = cls._page_bar_region(mode)
+        repeatable = target not in ("prev", "next")
+        attempts = 1 + cls.PAGE_CHANGE_RETRIES if repeatable else 1
+        ignore = (
+            Region(button.x - 10, button.y - 10, button.w + 20, button.h + 20),
+        )
+        for attempt in range(attempts):
+            before = kca_u.kca.snapshot(bar, ignore)
+            button.click()
+            if kca_u.kca.wait_region_change(
+                bar,
+                before,
+                timeout=cls.PAGE_CHANGE_TIMEOUT,
+                raise_on_fail=False,
+                ignore=ignore,
+            ):
+                return
+            Log.log_debug_1(f"Page bar did not change after clicking {target}.")
+        if allow_unchanged:
+            return
+        raise FindFailed(f"Page did not change after clicking {target} ({mode}).")
+
+    PAGE_CHANGE_TIMEOUT = 3
+    PAGE_CHANGE_RETRIES = 1
+
+    @classmethod
+    def _page_bar_region(cls, mode):
+        """Region covering every button of mode's page navigation bar."""
+        points = cls.REGION[mode].values()
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        x = max(0, min(xs) - 6)
+        y = max(0, min(ys) - 8)
+        return Region(x, y, max(xs) + 26 - x, max(ys) + 24 - y)
 
 
 navigate = Navigate()

@@ -46,6 +46,7 @@ MODULES = (
     "scheduler",
     "passive_repair",
     "ship_rotation",
+    "sparkle",
     "event_reset",
 )
 
@@ -560,6 +561,13 @@ _FIELDS: tuple[Field, ...] = (
         choices=("auto",),
         nullable=True,
     ),
+    _bool(
+        "expedition.great_success_switch",
+        False,
+        "Great success ship switch",
+        "Before sending a fleet, swap in sparkled ships (with landing craft) when that raises the great success rate; cheapest fleet that reaches the highest rate. Normal-type expeditions only, ignored in auto mode.",
+        group="fleets",
+    ),
     _int(
         "expedition.desire_oil",
         350000,
@@ -734,6 +742,68 @@ _FIELDS: tuple[Field, ...] = (
         "Which profile of configs/ship_rotation_profiles.json to use. The list is read from that file "
         "(template/configs/ship_rotation_profiles.json when you have no copy of your own).",
         choices=ship_rotation_profiles.PROFILE_CHOICES,
+    ),
+    # ------------------------------ sparkle ------------------------------ #
+    _bool(
+        "sparkle.enabled",
+        False,
+        "Auto sparkle",
+        "Sail destroyers as the flagship of fleet 1 to 1-1 until their morale reaches the target. "
+        "Runs whenever the combat module is not about to sortie, one sortie per loop.",
+    ),
+    _int(
+        "sparkle.target_morale",
+        75,
+        "Target morale",
+        "A ship is sparkled until its morale reaches this (50 or more is sparkled).",
+        min=50,
+        max=100,
+    ),
+    _int(
+        "sparkle.min_level",
+        16,
+        "Minimum level",
+        "Only destroyers of this level or higher are sparkled.",
+        min=1,
+        max=185,
+    ),
+    _int(
+        "sparkle.escort_below_level",
+        45,
+        "Escorts below level",
+        "A target below this level sails with escorts that carry defensive equipment.",
+        min=1,
+        max=186,
+    ),
+    _int(
+        "sparkle.escort_level",
+        1,
+        "Escort level",
+        "Level of the destroyers picked as escorts.",
+        min=1,
+        max=185,
+    ),
+    _int(
+        "sparkle.escort_count",
+        2,
+        "Escort count",
+        "How many escorts sail with a low-level target. Fewer sail when not enough are idle.",
+        min=0,
+        max=5,
+    ),
+    _list(
+        "sparkle.attack_equipment",
+        "Attack equipment",
+        "Equipment model ids for the target, best first. Empty: the highest firepower + torpedo it can carry.",
+        pattern=r"[1-9][0-9]*",
+        pattern_hint="Must be an equipment model id",
+    ),
+    _list(
+        "sparkle.defense_equipment",
+        "Defense equipment",
+        "Equipment model ids for the escorts, best first. Empty: the highest armor + evasion they can carry.",
+        pattern=r"[1-9][0-9]*",
+        pattern_hint="Must be an equipment model id",
     ),
     # ---------------------------- event_reset ---------------------------- #
     _bool(
