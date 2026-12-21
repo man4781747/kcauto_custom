@@ -19,6 +19,42 @@ class EquipmentCore(object):
     FREE = "free"
     ID = "id"
 
+    # Filter menu of the equipment list (改装 > slot), ported from the game
+    # client (main.js 6.3.6.0: SlotConst.FILTERING_CATEGORIES /
+    # FILTERING_DETAIL_CATEGORIES, SlotMst.equipTypeSp / equipTypeForFilter,
+    # SlotUtil.excludeEquipList, TaskChoiceSlotItem._getSource).
+    FILTER_ALL_EQUIPPABLE = 0
+    FILTER_ALL = 16  # [全装備]: every unequipped item, unequippable ones too
+    # filter key -> "filter types" it lists; clicking a category icon picks
+    # the whole category (all of its detail entries)
+    FILTER_CATEGORY_TYPES = {
+        1: (6, 56, 82),
+        2: (7, 57, 83, 8, 58, 84),
+        3: (10, 85, 9, 94, 11, 25, 26, 45, 59),
+        4: (1, 2, 3, 38),
+        5: (19, 18, 20, 33),
+        6: (4, 95, 81, 21, 36),
+        7: (5, 22, 32),
+        8: (14, 40, 15),
+        9: (12, 13, 93, 51),
+        10: (24, 46, 30, 50, 52),
+        11: (43, 23, 39, 35, 44),
+        12: (47, 91, 48, 49, 53, 41),
+        13: (17, 16, 27, 28),
+        14: (29, 42, 37, 54, 31, 34),
+    }
+    # the land-based plane category also lists planes the ship cannot equip
+    FILTER_UNPREDICTABLE_CATEGORIES = {12}
+    # ships (master id) with per-slot type rules (SlotUtil.excludeEquipList)
+    FILTER_SLOT_RULE_SHIPS = {
+        553, 554, 622, 623, 624, 662, 663, 668, 743, 744, 745, 748, 749,
+        961, 963, 968, 978, 1035, 1071,
+    }
+    # equipment (model id) the game sorts under another type (equipTypeSp)
+    EQUIP_TYPE_SP_BY_MODEL = {
+        128: 38, 281: 38, 465: 38, 142: 93, 460: 93, 151: 94, 561: 91,
+    }
+
     equipment_pool: dict[str, list[Equipment]] = {}
     reinforce_general_category = {}
     reinforce_special = {}
@@ -278,6 +314,80 @@ class EquipmentCore(object):
         """
 
         return self.is_available_equipments(ship, self.equipment_pool[self.FREE])
+
+    @staticmethod
+    def _api_type(equipment: Equipment):
+        static_data = Equipment.equipment_static_data or {}
+        api_type = static_data.get(equipment.model_id, {}).get("api_type")
+        if not api_type or len(api_type) < 4:
+            return None
+        return api_type
+
+    def equip_type_sp(self, equipment: Equipment):
+        """Type the game sorts the equipment list by, or None if unknown."""
+        api_type = self._api_type(equipment)
+        if api_type is None:
+            return None
+        return self.EQUIP_TYPE_SP_BY_MODEL.get(equipment.model_id, api_type[2])
+
+    def equip_type_for_filter(self, equipment: Equipment):
+        """Type the game's list filter matches on, or None if unknown."""
+        api_type = self._api_type(equipment)
+        if api_type is None:
+            return None
+        equip_type, icon_type = api_type[2], api_type[3]
+        if equip_type in (1, 2, 3, 4) and icon_type == 16:
+            return 81  # high-angle gun
+        if equip_type in (6, 56) and icon_type == 45:
+            return 82  # night fighter
+        if equip_type in (7, 57) and icon_type == 58:
+            return 83  # night dive bomber
+        if equip_type in (8, 58) and icon_type == 46:
+            return 84  # night torpedo bomber
+        if equip_type == 10 and icon_type == 50:
+            return 85  # night recon seaplane
+        return self.equip_type_sp(equipment)
+
+    def filter_category(self, equipment: Equipment):
+        """Filter key (1-14) of the menu category listing equipment, or None."""
+        filter_type = self.equip_type_for_filter(equipment)
+        for category, types in self.FILTER_CATEGORY_TYPES.items():
+            if filter_type in types:
+                return category
+        return None
+
+    def get_filtered_equipment_list(self, ship: Ship, equipment: Equipment):
+        """List the equipment screen shows for a normal slot of ship once the
+        filter category of equipment is picked, in the game's order.
+
+        Returns:
+            tuple[int, list[Equipment]] | None: (filter key, list), or None
+                when the list cannot be predicted and [全装備] should be used.
+        """
+        category = self.filter_category(equipment)
+        if category is None or category in self.FILTER_UNPREDICTABLE_CATEGORIES:
+            return None
+        if ship.api_id in self.FILTER_SLOT_RULE_SHIPS:
+            return None
+
+        types = self.FILTER_CATEGORY_TYPES[category]
+        listed = [
+            item
+            for item in self.is_available_equipments(
+                ship, self.equipment_pool[self.FREE]
+            )
+            if self.equip_type_for_filter(item) in types
+        ]
+        if any(self.equip_type_sp(item) is None for item in listed):
+            return None
+        listed.sort(
+            key=lambda item: (
+                self.equip_type_sp(item),
+                item.model_id,
+                item.production_id,
+            )
+        )
+        return category, listed
 
     def is_equipment_pool_full(self):
         """method to check if the equipment pool is full,
