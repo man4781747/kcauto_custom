@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kcauto_custom</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f1f4; --border: #dfe2e8;
+  --text: #1d2129; --muted: #6b7280; --faint: #9aa1ad;
+  --accent: #2f6fd6; --ok: #1f8a4c; --warn: #b26a00; --err: #c62f2f; --sleep: #6b4fc4;
+  --ok-bg: #e3f4ea; --warn-bg: #fbf0dc; --err-bg: #fbe5e5; --sleep-bg: #ece7fa; --idle-bg: #eceef2;
+  --log-bg: #fbfbfc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --panel-2: #23272e; --border: #2e333b;
+    --text: #e4e6ea; --muted: #9098a5; --faint: #646c78;
+    --accent: #6ea2f5; --ok: #5cc58a; --warn: #e3a645; --err: #ef6b6b; --sleep: #a790f0;
+    --ok-bg: #1d3327; --warn-bg: #3a2f1b; --err-bg: #3d2224; --sleep-bg: #2b2540; --idle-bg: #262a31;
+    --log-bg: #171a1f;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif;
+}
+.num, time, .mono { font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+button {
+  font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 12px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .4; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
+
+header {
+  position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 20px;
+}
+header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+header .cfg { color: var(--muted); }
+.proc { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.proc .meta { color: var(--muted); font-size: 13px; }
+.controls { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.controls label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; margin-right: 6px; }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 1px 10px; border-radius: 999px;
+  font-size: 13px; font-weight: 600; background: var(--idle-bg); color: var(--muted); white-space: nowrap;
+}
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.pill.err { background: var(--err-bg); color: var(--err); }
+.pill.sleep { background: var(--sleep-bg); color: var(--sleep); }
+.pill.plain::before { display: none; }
+.pill.exp { color: var(--accent); }
+
+#banners { padding: 0 20px; }
+.banner { margin-top: 12px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner.err { background: var(--err-bg); color: var(--err); }
+.banner.info { background: var(--idle-bg); color: var(--muted); }
+
+main {
+  padding: 16px 20px 24px; display: grid; gap: 16px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.card h2 {
+  font-size: 13px; font-weight: 650; color: var(--muted); margin: 0 0 10px;
+  display: flex; align-items: center; gap: 8px; letter-spacing: .02em;
+}
+.card h2 .right { margin-left: auto; font-weight: 400; color: var(--faint); }
+.span-4 { grid-column: span 4; } .span-5 { grid-column: span 5; } .span-7 { grid-column: span 7; }
+.span-8 { grid-column: span 8; } .span-12 { grid-column: span 12; }
+@media (max-width: 1100px) { .span-4, .span-5, .span-7, .span-8 { grid-column: span 6; } }
+@media (max-width: 720px) { main > .card { grid-column: span 12; } header { padding: 10px 12px; } main { padding: 12px; } }
+.stale { opacity: .55; }
+
+/* now */
+.phase { font-size: 22px; font-weight: 650; margin: 0 0 2px; }
+.sub { color: var(--muted); font-size: 13px; }
+.modules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.module { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; }
+.module .name { font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+.module .detail { color: var(--muted); font-size: 12px; min-height: 18px; }
+
+/* timeline */
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li {
+  display: grid; grid-template-columns: 64px 92px minmax(0, 1fr); gap: 10px; align-items: center;
+  padding: 7px 0; border-top: 1px solid var(--border);
+}
+.timeline li:first-child { border-top: none; }
+.timeline .clock { color: var(--muted); }
+.timeline .cd { font-weight: 600; text-align: right; }
+.timeline .label { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.timeline .label span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline .due .cd { color: var(--warn); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+.k-expedition_return { background: var(--accent); } .k-sortie { background: var(--err); }
+.k-pvp { background: var(--warn); } .k-repair_complete { background: var(--ok); }
+.k-scheduler_rule, .k-scheduler_wake { background: var(--sleep); }
+.empty { color: var(--faint); font-size: 13px; padding: 6px 0; }
+
+/* fleets */
+.fleets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.fleet { background: var(--panel-2); border-radius: 8px; padding: 10px; }
+.fleet .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+.fleet .head b { font-weight: 650; }
+.fleet .ret { font-size: 12px; color: var(--muted); margin-bottom: 6px; min-height: 18px; }
+.ships { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.ships li { display: grid; grid-template-columns: minmax(0, 1fr) 46px 34px; gap: 6px; padding: 1px 0; }
+.ships .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ships .lv, .ships .mo { color: var(--muted); text-align: right; }
+.d-MINOR .n { color: var(--warn); } .d-MODERATE .n { color: var(--err); } .d-HEAVY .n { color: var(--err); font-weight: 700; }
+.d-REPAIRING .n { color: var(--ok); }
+.mo.hi { color: var(--ok); } .mo.lo { color: var(--warn); } .mo.vlo { color: var(--err); }
+
+/* scheduler */
+.rules { list-style: none; margin: 0; padding: 0; }
+.rules li { padding: 7px 0; border-top: 1px solid var(--border); display: flex; gap: 10px; align-items: flex-start; }
+.rules li:first-child { border-top: none; }
+.rules .txt { flex: 1; min-width: 0; }
+.rules .when { color: var(--muted); font-size: 12px; }
+.rules li.done .txt { color: var(--faint); }
+
+/* stats */
+.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.kv div { background: var(--panel-2); border-radius: 8px; padding: 6px 10px; }
+.kv dt { color: var(--muted); font-size: 12px; }
+.kv dd { margin: 0; font-size: 17px; font-weight: 600; }
+.subhead { font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
+.docks { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+/* log */
+.logbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.logbar input[type=search] {
+  font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); min-width: 200px;
+}
+.logbar label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; }
+#log {
+  height: 420px; overflow: auto; background: var(--log-bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+}
+#log .ln { display: block; }
+#log .ln.sys { color: var(--accent); font-style: italic; }
+#log .c91 { color: var(--err); } #log .c92 { color: var(--ok); } #log .c93 { color: var(--warn); }
+#log .c94 { color: var(--text); } #log .dbg { color: var(--muted); }
+#log .t { color: var(--faint); margin-right: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>kcauto_custom</h1>
+  <span class="cfg" id="cfg"></span>
+  <div class="proc">
+    <span class="pill" id="procState">—</span>
+    <span class="pill warn" id="waitEnter" hidden></span>
+    <span class="meta num" id="procMeta"></span>
+  </div>
+  <div class="controls">
+    <label title=""><input type="checkbox" id="debug"> <span data-i18n="debug"></span></label>
+    <button class="primary" id="btnStart" data-i18n="start"></button>
+    <button id="btnEnter" data-i18n="enter" hidden></button>
+    <button id="btnPause" data-i18n="pause"></button>
+    <button id="btnRestart" data-i18n="restart"></button>
+    <button class="danger" id="btnStop" data-i18n="stop"></button>
+    <button id="btnLang" title="Language">中 / EN</button>
+  </div>
+</header>
+<div id="banners"></div>
+<main>
+  <section class="card span-4" id="cardNow">
+    <h2><span data-i18n="now"></span><span class="right num" id="snapAge"></span></h2>
+    <p class="phase" id="phase">—</p>
+    <div class="sub num" id="phaseSince"></div>
+    <div class="modules" id="modules"></div>
+  </section>
+
+  <section class="card span-8" id="cardUpcoming">
+    <h2><span data-i18n="upcoming"></span><span class="right" id="clock"></span></h2>
+    <ul class="timeline" id="timeline"></ul>
+  </section>
+
+  <section class="card span-7" id="cardFleets">
+    <h2 data-i18n="fleets"></h2>
+    <div class="fleets" id="fleets"></div>
+  </section>
+
+  <section class="card span-5" id="cardScheduler">
+    <h2><span data-i18n="scheduler"></span><span class="right" id="schedState"></span></h2>
+    <ul class="rules" id="rules"></ul>
+  </section>
+
+  <section class="card span-12" id="cardStats">
+    <h2><span data-i18n="stats"></span><span class="right num" id="runFor"></span></h2>
+    <dl class="kv" id="stats"></dl>
+    <div class="subhead" data-i18n="resources"></div>
+    <dl class="kv" id="resources"></dl>
+    <div class="subhead" data-i18n="docks"></div>
+    <div class="docks" id="docks"></div>
+  </section>
+
+  <section class="card span-12">
+    <h2 data-i18n="log"></h2>
+    <div class="logbar">
+      <input type="search" id="logFilter" data-i18n-ph="filter">
+      <label><input type="checkbox" id="logDebug" checked> <span data-i18n="showDebug"></span></label>
+      <label><input type="checkbox" id="logFollow" checked> <span data-i18n="follow"></span></label>
+      <button id="logClear" data-i18n="clear"></button>
+    </div>
+    <div id="log" class="mono"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ i18n
+const I18N = {
+  zh: {
+    start: "啟動", stop: "停止", pause: "暫停", resume: "繼續", restart: "重新啟動", enter: "送出 Enter",
+    debug: "除錯輸出", now: "現在", upcoming: "接下來", fleets: "艦隊", scheduler: "排程器", stats: "統計",
+    resources: "資源", docks: "入渠船塢", log: "Log", filter: "篩選 log…", showDebug: "顯示除錯訊息",
+    follow: "自動捲動", clear: "清除畫面",
+    st_running: "執行中", st_paused: "已暫停", st_stopped: "已停止", waitEnter: "等待 Enter",
+    since: "開始於", nextLoop: "下一圈", updatedAgo: "快照 {a}前更新", sec: "{n} 秒", min: "{n} 分",
+    ph_starting: "啟動中", ph_initializing: "初始化", ph_expedition: "遠征", ph_factory: "工廠",
+    ph_pvp: "演習", ph_combat: "出擊", ph_repair: "入渠", ph_ship_rotation: "艦船輪替",
+    ph_scheduler: "排程器", ph_idle: "待機", ph_sleeping: "休眠中（排程器）", ph_recovering: "錯誤復原中",
+    ph_stopped: "已結束",
+    m_expedition: "遠征", m_pvp: "演習", m_combat: "出擊", m_quest: "任務",
+    on: "開", off: "關", disabledSince: "停用於", nextSortie: "下次出擊", nextPvp: "下次演習",
+    k_expedition_return: "第 {fleet} 艦隊遠征{exp}回港", k_sortie: "出擊", k_pvp: "演習",
+    k_repair_complete: "入渠完成", k_next_loop: "下一圈", due: "到期",
+    noUpcoming: "目前沒有已排定的事件",
+    fleet: "第 {n} 艦隊", atBase: "在港", onExp: "遠征 {e}", onExpNoId: "遠征中", returnsAt: "{t} 回港 · {cd}",
+    unused: "未使用", noShips: "沒有艦船",
+    r_waiting: "等待觸發", r_sleeping: "休眠中", r_done: "已觸發", at: "{t} · {cd}", wakeAt: "{t} 喚醒 · {cd}",
+    afterRuns: "累計達 {n} 次時", schedOff: "未啟用", schedOn: "啟用中", schedSleeping: "kcauto 休眠中",
+    noRules: "沒有排程規則",
+    s_loop_count: "迴圈", s_combat_sorties: "出擊", s_nodes_fought: "戰鬥節點", s_ships_rescued: "撈船",
+    s_expeditions_sent: "遠征派出", s_expeditions_received: "遠征回收", s_pvp_done: "演習",
+    s_repairs_done: "入渠", s_buckets_used: "高速修復", s_resupplies_done: "補給",
+    s_quests_turned_in: "任務完成", s_recoveries_done: "復原",
+    r_fuel: "燃料", r_ammo: "彈藥", r_steel: "鋼材", r_bauxite: "鋁土", r_bucket: "高速修復", r_dev_mat: "開發資材",
+    dockFree: "空閒 {a} / {n}", dockDone: "{t} 完成 · {cd}", runFor: "已執行 {d}",
+    b_offline: "無法連線到 web 伺服器，正在重試…",
+    b_external: "這個 kcauto 不是由此伺服器啟動的（PID {pid}），只能查看狀態，無法控制。",
+    b_paused: "kcauto 已暫停，畫面資料停在 {t}。",
+    b_old: "kcauto 未執行，以下是上次執行留下的資料（{t}）。",
+    b_none: "還沒有狀態資料。啟動 kcauto 後，第一圈開始就會顯示。",
+    b_error: "最近一次錯誤：{type}（{t}）",
+    b_snapErr: "狀態快照讀取失敗：{e}",
+    c_stop: "確定要停止 kcauto 嗎？", c_restart: "確定要重新啟動 kcauto 嗎？",
+    failed: "操作失敗：",
+  },
+  en: {
+    start: "Start", stop: "Stop", pause: "Pause", resume: "Resume", restart: "Restart", enter: "Send Enter",
+    debug: "Debug output", now: "Now", upcoming: "Upcoming", fleets: "Fleets", scheduler: "Scheduler", stats: "Stats",
+    resources: "Resources", docks: "Repair docks", log: "Log", filter: "Filter log…", showDebug: "Show debug",
+    follow: "Follow", clear: "Clear view",
+    st_running: "Running", st_paused: "Paused", st_stopped: "Stopped", waitEnter: "Waiting for Enter",
+    since: "since", nextLoop: "Next loop", updatedAgo: "updated {a} ago", sec: "{n}s", min: "{n}m",
+    ph_starting: "Starting", ph_initializing: "Initializing", ph_expedition: "Expedition", ph_factory: "Factory",
+    ph_pvp: "PvP", ph_combat: "Combat", ph_repair: "Repair", ph_ship_rotation: "Ship rotation",
+    ph_scheduler: "Scheduler", ph_idle: "Idle", ph_sleeping: "Sleeping (scheduler)", ph_recovering: "Recovering",
+    ph_stopped: "Exited",
+    m_expedition: "Expedition", m_pvp: "PvP", m_combat: "Combat", m_quest: "Quest",
+    on: "ON", off: "OFF", disabledSince: "disabled at", nextSortie: "Next sortie", nextPvp: "Next PvP",
+    k_expedition_return: "Fleet {fleet} returns from expedition{exp}", k_sortie: "Sortie", k_pvp: "PvP",
+    k_repair_complete: "Repair completes", k_next_loop: "Next loop", due: "due",
+    noUpcoming: "Nothing scheduled",
+    fleet: "Fleet {n}", atBase: "At base", onExp: "Expedition {e}", onExpNoId: "On expedition",
+    returnsAt: "returns {t} · {cd}", unused: "Unused", noShips: "No ships",
+    r_waiting: "Waiting", r_sleeping: "Sleeping", r_done: "Fired", at: "{t} · {cd}", wakeAt: "wakes {t} · {cd}",
+    afterRuns: "at {n} runs", schedOff: "Disabled", schedOn: "Enabled", schedSleeping: "kcauto sleeping",
+    noRules: "No rules",
+    s_loop_count: "Loops", s_combat_sorties: "Sorties", s_nodes_fought: "Nodes", s_ships_rescued: "Rescued",
+    s_expeditions_sent: "Exp. sent", s_expeditions_received: "Exp. received", s_pvp_done: "PvP",
+    s_repairs_done: "Repairs", s_buckets_used: "Buckets", s_resupplies_done: "Resupplies",
+    s_quests_turned_in: "Quests", s_recoveries_done: "Recoveries",
+    r_fuel: "Fuel", r_ammo: "Ammo", r_steel: "Steel", r_bauxite: "Bauxite", r_bucket: "Buckets", r_dev_mat: "Dev mats",
+    dockFree: "{a} / {n} free", dockDone: "done {t} · {cd}", runFor: "running {d}",
+    b_offline: "Cannot reach the web server, retrying…",
+    b_external: "This kcauto was not started by this server (PID {pid}): status only, no control.",
+    b_paused: "kcauto is paused; data as of {t}.",
+    b_old: "kcauto is not running; showing data from the last run ({t}).",
+    b_none: "No status yet. It appears once kcauto starts its first loop.",
+    b_error: "Last error: {type} ({t})",
+    b_snapErr: "Cannot read the status snapshot: {e}",
+    c_stop: "Stop kcauto?", c_restart: "Restart kcauto?",
+    failed: "Failed: ",
+  },
+};
+let lang = localStorage.getItem("kcauto_lang") || (navigator.language.startsWith("zh") ? "zh" : "en");
+function t(key, vars) {
+  let s = (I18N[lang] && I18N[lang][key]) ?? I18N.en[key] ?? key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
+  return s;
+}
+function applyStaticI18n() {
+  document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-ph]")) el.placeholder = t(el.dataset.i18nPh);
+}
+
+// ------------------------------------------------------------------ helpers
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v; else el.setAttribute(k, v);
+  }
+  for (const c of children.flat()) if (c != null) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+const pad = (n) => String(n).padStart(2, "0");
+function fmtClock(d) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function fmtClockSec(d) { return `${fmtClock(d)}:${pad(d.getSeconds())}`; }
+function fmtWhen(d) {
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return fmtClock(d);
+  return `${d.getMonth() + 1}/${d.getDate()} ${fmtClock(d)}`;
+}
+function fmtDur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const d = Math.floor(sec / 86400), hh = Math.floor(sec % 86400 / 3600), mm = Math.floor(sec % 3600 / 60), ss = sec % 60;
+  if (d) return `${d}d ${hh}:${pad(mm)}`;
+  if (hh) return `${hh}:${pad(mm)}:${pad(ss)}`;
+  return `${mm}:${pad(ss)}`;
+}
+// countdown element, refreshed every second by tick()
+function cd(iso) {
+  const el = h("span", { class: "num countdown", "data-at": iso });
+  updateCountdown(el);
+  return el;
+}
+function updateCountdown(el) {
+  const diff = (new Date(el.dataset.at) - Date.now()) / 1000;
+  el.textContent = diff <= 0 ? t("due") : fmtDur(diff);
+  const li = el.closest(".timeline li");
+  if (li) li.classList.toggle("due", diff <= 0);
+}
+function fmtAgo(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return t("sec", { n: sec });
+  if (sec < 3600) return t("min", { n: Math.floor(sec / 60) });
+  return fmtDur(sec);
+}
+function fmtBytes(n) { return n > 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : Math.round(n / (1 << 20)) + " MB"; }
+
+// ------------------------------------------------------------------ api
+async function api(path, method = "GET", body) {
+  const res = await fetch(path, {
+    method, headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined, credentials: "same-origin",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+
+let status = null;      // last /api/status
+let offline = false;
+
+async function refresh() {
+  try {
+    status = await api("/api/status");
+    offline = false;
+  } catch (e) {
+    offline = true;
+  }
+  render();
+}
+
+async function act(path, body) {
+  for (const b of document.querySelectorAll(".controls button")) b.disabled = true;
+  try {
+    const p = await api(path, "POST", body);
+    if (status) status.process = p;
+  } catch (e) {
+    alert(t("failed") + e.message);
+  }
+  await refresh();
+}
+
+// ------------------------------------------------------------------ render
+function render() {
+  renderHeader();
+  renderBanners();
+  const snap = status && status.snapshot;
+  const dim = !status || !status.live || status.process.state === "paused";
+  for (const id of ["cardNow", "cardUpcoming", "cardFleets", "cardScheduler", "cardStats"])
+    $(id).classList.toggle("stale", !!snap && dim);
+  renderNow(snap);
+  renderUpcoming(snap);
+  renderFleets(snap);
+  renderScheduler(snap);
+  renderStats(snap);
+}
+
+function renderHeader() {
+  const p = status ? status.process : null;
+  const ext = status && status.external;
+  $("cfg").textContent = p ? p.config_name : "";
+  const st = p ? (ext ? "running" : p.state) : "stopped";
+  const pill = $("procState");
+  pill.textContent = offline ? "offline" : t("st_" + st) + (ext ? " (ext)" : "");
+  pill.className = "pill " + (offline ? "err" : { running: "ok", paused: "warn", stopped: "" }[st]);
+  $("waitEnter").hidden = !(p && p.waiting_enter);
+  $("waitEnter").textContent = t("waitEnter");
+  $("procMeta").textContent = p && p.sample
+    ? `PID ${p.pid} · ${fmtDur(p.sample.uptime)} · CPU ${p.sample.cpu.toFixed(0)}% · ${fmtBytes(p.sample.rss)}`
+    : "";
+  const running = p && p.state !== "stopped";
+  $("btnStart").disabled = offline || !p || running || ext;
+  $("btnStop").disabled = offline || !running;
+  $("btnRestart").disabled = offline || !p || ext;
+  $("btnPause").disabled = offline || !running;
+  $("btnPause").textContent = p && p.state === "paused" ? t("resume") : t("pause");
+  $("btnEnter").hidden = !(p && p.waiting_enter);
+  $("btnEnter").disabled = offline;
+  $("debug").checked = !!(p && p.debug);
+  $("debug").disabled = offline || running;
+}
+
+function renderBanners() {
+  const box = $("banners");
+  box.replaceChildren();
+  const add = (cls, text) => box.append(h("div", { class: "banner " + cls }, text));
+  if (offline) return add("err", t("b_offline"));
+  if (!status) return;
+  const snap = status.snapshot;
+  if (status.error) add("err", t("b_snapErr", { e: status.error }));
+  if (status.external) add("warn", t("b_external", { pid: snap.pid }));
+  if (!snap) { if (!status.error) add("info", t("b_none")); return; }
+  const written = snap.written_at ? fmtWhen(new Date(snap.written_at)) : "?";
+  if (status.process.state === "paused") add("warn", t("b_paused", { t: written }));
+  else if (!status.live) add("info", t("b_old", { t: written }));
+  const err = snap.state && snap.state.last_error;
+  if (err && status.live) add("warn", t("b_error", { type: err.type, t: fmtWhen(new Date(err.at)) }));
+}
+
+function sectionError(container, sec) {
+  if (sec && sec.error) { container.replaceChildren(h("div", { class: "empty" }, sec.error)); return true; }
+  return false;
+}
+
+function renderNow(snap) {
+  const st = snap && snap.state;
+  $("phase").textContent = st ? t("ph_" + st.phase) : "—";
+  const since = $("phaseSince");
+  since.replaceChildren();
+  if (st && st.phase_since) since.append(`${t("since")} ${fmtClockSec(new Date(st.phase_since))}`);
+  if (st && st.next_loop_at && ["idle", "sleeping"].includes(st.phase) && status.live)
+    since.append(" · ", `${t("nextLoop")} `, cd(st.next_loop_at));
+  $("snapAge").textContent = snap && status.age != null ? t("updatedAgo", { a: fmtAgo(status.age) }) : "";
+
+  const box = $("modules");
+  box.replaceChildren();
+  if (!snap) return;
+  if (sectionError(box, snap.modules)) return;
+  for (const key of ["expedition", "combat", "pvp", "quest"]) {
+    const m = snap.modules[key];
+    if (!m) continue;
+    const detail = h("div", { class: "detail num" });
+    if (!m.enabled && m.disabled_since) detail.append(`${t("disabledSince")} ${fmtWhen(new Date(m.disabled_since))}`);
+    else if (m.enabled && key === "combat" && m.next_sortie_at) detail.append(`${t("nextSortie")} `, cd(m.next_sortie_at));
+    else if (m.enabled && key === "pvp" && m.next_pvp_at) detail.append(`${t("nextPvp")} `, cd(m.next_pvp_at));
+    box.append(h("div", { class: "module" },
+      h("div", { class: "name" }, t("m_" + key),
+        h("span", { class: "pill plain " + (m.enabled ? "ok" : "") }, m.enabled ? t("on") : t("off"))),
+      detail));
+  }
+}
+
+function eventLabel(e) {
+  if (e.kind === "expedition_return") {
+    const m = /expedition (\S+)$/.exec(e.label || "");
+    return t("k_expedition_return", { fleet: e.fleet, exp: m ? ` ${m[1]} ` : "" });
+  }
+  if (e.kind.startsWith("scheduler")) return e.label;
+  return t("k_" + e.kind);
+}
+
+function renderUpcoming(snap) {
+  const ul = $("timeline");
+  ul.replaceChildren();
+  if (!snap) return;
+  if (sectionError(ul, snap.upcoming)) return;
+  let events = snap.upcoming || [];
+  if (!status.live) events = events.filter((e) => e.kind !== "next_loop");
+  if (!events.length) { ul.append(h("li", { class: "empty" }, t("noUpcoming"))); return; }
+  for (const e of events) {
+    const at = new Date(e.at);
+    ul.append(h("li", {},
+      h("time", { class: "clock", datetime: e.at }, fmtWhen(at)),
+      h("span", { class: "cd" }, cd(e.at)),
+      h("span", { class: "label" }, h("span", { class: "dot k-" + e.kind }), h("span", {}, eventLabel(e)))));
+  }
+}
+
+function moraleClass(m) { return m == null ? "" : m >= 50 ? "hi" : m < 20 ? "vlo" : m < 30 ? "lo" : ""; }
+
+function renderFleets(snap) {
+  const box = $("fleets");
+  box.replaceChildren();
+  if (!snap) return;
+  if (sectionError(box, snap.fleets)) return;
+  for (const f of snap.fleets) {
+    let state;
+    if (!f.enabled) state = h("span", { class: "pill plain" }, t("unused"));
+    else if (f.at_base) state = h("span", { class: "pill ok" }, t("atBase"));
+    else state = h("span", { class: "pill exp" }, f.expedition_id ? t("onExp", { e: f.expedition_id }) : t("onExpNoId"));
+    const ret = h("div", { class: "ret num" });
+    if (f.enabled && !f.at_base && f.return_at) {
+      const [a, b] = t("returnsAt", { t: fmtWhen(new Date(f.return_at)), cd: "\u0000" }).split("\u0000");
+      ret.append(a, cd(f.return_at), b);
+    }
+    const ships = h("ul", { class: "ships" });
+    for (const s of f.ships || [])
+      ships.append(h("li", { class: "d-" + (s.damage || "NO") },
+        h("span", { class: "n", title: s.damage || "" }, s.name),
+        h("span", { class: "lv num" }, s.level != null ? `Lv${s.level}` : ""),
+        h("span", { class: "mo num " + moraleClass(s.morale) }, s.morale ?? "")));
+    if (!(f.ships || []).length) ships.append(h("li", { class: "empty" }, t("noShips")));
+    box.append(h("div", { class: "fleet" + (f.enabled ? "" : " stale") },
+      h("div", { class: "head" }, h("b", {}, t("fleet", { n: f.id })), state), ret, ships));
+  }
+}
+
+function renderScheduler(snap) {
+  const ul = $("rules");
+  ul.replaceChildren();
+  $("schedState").textContent = "";
+  if (!snap) return;
+  if (sectionError(ul, snap.scheduler)) return;
+  const s = snap.scheduler;
+  $("schedState").textContent = !s.enabled ? t("schedOff") : s.kca_active ? t("schedOn") : t("schedSleeping");
+  if (!s.rules.length) { ul.append(h("li", { class: "empty" }, t("noRules"))); return; }
+  for (const r of s.rules) {
+    const when = h("div", { class: "when num" });
+    if (r.at) {
+      const [a, b] = t(r.state === "sleeping" ? "wakeAt" : "at", { t: fmtWhen(new Date(r.at)), cd: "\u0000" }).split("\u0000");
+      when.append(a, cd(r.at), b);
+    } else if (r.run_threshold != null && r.state === "waiting") {
+      when.append(t("afterRuns", { n: r.run_threshold }));
+    }
+    const cls = { waiting: "", sleeping: "sleep", done: "plain" }[r.state];
+    ul.append(h("li", { class: r.state },
+      h("span", { class: "pill " + cls }, t("r_" + r.state)),
+      h("div", { class: "txt" }, r.text || `${r.action} ${r.module} (${r.condition})`, when)));
+  }
+}
+
+function renderStats(snap) {
+  const st = $("stats"), rs = $("resources"), dk = $("docks");
+  st.replaceChildren(); rs.replaceChildren(); dk.replaceChildren();
+  $("runFor").textContent = "";
+  if (!snap) return;
+  const kv = (box, label, value) => box.append(h("div", {}, h("dt", {}, label), h("dd", { class: "num" }, value ?? "—")));
+  if (!sectionError(st, snap.stats)) {
+    const s = snap.stats;
+    if (s.started_at && status.live) $("runFor").textContent = t("runFor", { d: fmtDur((Date.now() - new Date(s.started_at)) / 1000) });
+    for (const key of ["loop_count", "combat_sorties", "nodes_fought", "ships_rescued", "expeditions_sent",
+      "expeditions_received", "pvp_done", "repairs_done", "buckets_used", "resupplies_done",
+      "quests_turned_in", "recoveries_done"]) kv(st, t("s_" + key), s[key]);
+    for (const [key, v] of Object.entries(s.resources || {}))
+      kv(rs, t("r_" + key), v == null ? null : v.toLocaleString());
+  }
+  if (!sectionError(dk, snap.repair)) {
+    const r = snap.repair;
+    dk.append(h("span", { class: "pill " + (r.docks_available ? "ok" : "warn") },
+      t("dockFree", { a: r.docks_available, n: r.docks })));
+    for (const at of r.complete_at) {
+      const [a, b] = t("dockDone", { t: fmtWhen(new Date(at)), cd: "\u0000" }).split("\u0000");
+      dk.append(h("span", { class: "pill plain num" }, a, cd(at), b));
+    }
+  }
+}
+
+// ------------------------------------------------------------------ log
+const LOG_MAX = 3000;
+let lastSeq = 0;
+const logEl = $("log");
+
+// kcauto colours its log with SGR codes: 91 error, 92 success, 93 warning, 94 message, else debug
+function ansiLine(text) {
+  const frag = document.createDocumentFragment();
+  let cls = "dbg";
+  const re = /\x1b\[([0-9;?]*)([@-~])/g;
+  let last = 0, m;
+  const push = (s) => { if (s) frag.append(h("span", { class: cls }, s)); };
+  while ((m = re.exec(text))) {
+    push(text.slice(last, m.index));
+    last = re.lastIndex;
+    if (m[2] !== "m") continue;
+    for (const p of (m[1] || "0").split(";")) {
+      if (p === "0" || p === "") cls = "dbg";
+      else if (["91", "92", "93", "94"].includes(p)) cls = "c" + p;
+    }
+  }
+  push(text.slice(last).replace(/\x1b/g, ""));
+  return frag;
+}
+
+function addLog(entry) {
+  if (entry.seq <= lastSeq) return;
+  lastSeq = entry.seq;
+  const plain = entry.text.replace(/\x1b\[[0-9;?]*[@-~]/g, "");
+  const isDebug = entry.kind === "output" && !/\x1b\[(?:[0-9;]*;)?9[1-4]/.test(entry.text);
+  const line = h("span", { class: "ln" + (entry.kind === "system" ? " sys" : "") + (isDebug ? " isdbg" : "") });
+  line.dataset.plain = plain.toLowerCase();
+  line.append(h("span", { class: "t" }, entry.at ? entry.at.slice(11, 19) : ""));
+  line.append(entry.kind === "system" ? plain : ansiLine(entry.text));
+  applyFilter(line);
+  logEl.append(line);
+  while (logEl.childElementCount > LOG_MAX) logEl.firstElementChild.remove();
+}
+function applyFilter(line) {
+  const q = $("logFilter").value.trim().toLowerCase();
+  const hideDbg = !$("logDebug").checked;
+  line.hidden = (q && !line.dataset.plain.includes(q)) || (hideDbg && line.classList.contains("isdbg"));
+}
+function refilter() { for (const line of logEl.children) applyFilter(line); scrollLog(); }
+function scrollLog() { if ($("logFollow").checked) logEl.scrollTop = logEl.scrollHeight; }
+
+async function catchUpLog() {
+  try {
+    const { lines } = await api(`/api/log?after=${lastSeq}&limit=${LOG_MAX}`);
+    lines.forEach(addLog);
+    scrollLog();
+  } catch (e) { /* the status poll reports being offline */ }
+}
+
+// ------------------------------------------------------------------ websocket
+let wsRetry = 1000;
+function connectWs() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onopen = () => { wsRetry = 1000; };
+  ws.onmessage = (ev) => {
+    const e = JSON.parse(ev.data);
+    if (e.type === "hello") {
+      e.log.forEach(addLog); scrollLog();
+      if (status) { status.process = e.process; renderHeader(); }
+      catchUpLog();
+    } else if (e.type === "log") {
+      addLog(e); scrollLog();
+    } else if (e.type === "process") {
+      if (status) { status.process = e; render(); }
+      refresh();
+    } else if (e.type === "reset") {
+      catchUpLog();
+    }
+  };
+  ws.onclose = () => { setTimeout(connectWs, wsRetry); wsRetry = Math.min(wsRetry * 2, 15000); };
+}
+
+// ------------------------------------------------------------------ wiring
+$("btnStart").onclick = () => act("/api/start", { debug: $("debug").checked });
+$("btnStop").onclick = () => confirm(t("c_stop")) && act("/api/stop");
+$("btnRestart").onclick = () => confirm(t("c_restart")) && act("/api/restart");
+$("btnPause").onclick = () => act(status && status.process.state === "paused" ? "/api/resume" : "/api/pause");
+$("btnEnter").onclick = () => act("/api/enter");
+$("btnLang").onclick = () => {
+  lang = lang === "zh" ? "en" : "zh";
+  localStorage.setItem("kcauto_lang", lang);
+  applyStaticI18n(); render();
+};
+$("logFilter").oninput = refilter;
+$("logDebug").onchange = refilter;
+$("logFollow").onchange = scrollLog;
+$("logClear").onclick = () => logEl.replaceChildren();
+logEl.addEventListener("scroll", () => {
+  // scrolling up stops following; scrolling back to the bottom resumes it
+  const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 20;
+  if ($("logFollow").checked !== atBottom) $("logFollow").checked = atBottom;
+});
+
+function tick() {
+  for (const el of document.querySelectorAll(".countdown")) updateCountdown(el);
+  $("clock").textContent = fmtClockSec(new Date());
+  if (status && status.age != null && status.snapshot) {
+    status.age += 1;
+    $("snapAge").textContent = t("updatedAgo", { a: fmtAgo(status.age) });
+  }
+}
+
+// a ?token= in the URL has been turned into a cookie by the server: drop it from the address bar
+if (new URLSearchParams(location.search).has("token")) history.replaceState(null, "", location.pathname);
+
+applyStaticI18n();
+refresh();
+connectWs();
+setInterval(refresh, 3000);
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
