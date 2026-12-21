@@ -127,5 +127,13 @@
     "sorties_run:15:stop:combat"
   ],
   "ship_rotation.enabled": false,
-  "ship_rotation.profile": "akashi_repair"
+  "ship_rotation.profile": "akashi_repair",
+  "sparkle.enabled": false,
+  "sparkle.target_morale": 75,
+  "sparkle.min_level": 16,
+  "sparkle.escort_below_level": 45,
+  "sparkle.escort_level": 1,
+  "sparkle.escort_count": 2,
+  "sparkle.attack_equipment": [],
+  "sparkle.defense_equipment": []
 }
