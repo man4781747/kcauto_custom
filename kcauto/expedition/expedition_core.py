@@ -30,6 +30,7 @@ from kca_enums.ship_types import ShipTypeEnum
 from kca_enums.resources import ResourceEnum
 from kca_enums.scroll_directions import ScrollDirectionEnum
 from expedition.auto_ranking import rank_expeditions
+import expedition.great_success as gs
 from util.core_base import CoreBase
 from util.logger import Log
 from util.json_data import JsonData
@@ -95,6 +96,9 @@ class ExpeditionCore(CoreBase):
         super().__init__()
         self.timer = Timer()
         self.generated_expedition_fleets = {}
+        # great success switch: fleet id -> Fleet to make up / expedition to send
+        self.great_success_fleets: dict[int, Fleet] = {}
+        self.great_success_exp_for_fleet: dict[int, ExpeditionEnum] = {}
         self.exp_data = JsonData.load_json("data|expedition|expedition.json")
         self.prerequisite_table = JsonData.load_json(
             "data|expedition|expedition_unlock_table.json"
@@ -135,8 +139,7 @@ class ExpeditionCore(CoreBase):
     def is_fleetswitch_needed(self):
         if cfg.config.expedition.fleet_preset == "auto":
             return True
-        else:
-            return False
+        return len(self.great_success_fleets) > 0
 
     def _build_exp_ship_pool(self):
         exp_ship_pool = {
@@ -280,6 +283,172 @@ class ExpeditionCore(CoreBase):
         else:
             # some assign failed
             return False
+
+    def plan_great_success_fleets(self):
+        """
+        Great success switch (expedition.great_success_switch, not in auto mode).
+
+        For each fleet about to be sent, pick its expedition and look for the cheapest
+        sparkled fleet that reaches the highest great success rate (100 % with 6
+        sparkled ships). A fleet whose plan is better than what it has now is made up
+        again: the ships that do not fit leave, the new ships come in and the fleet
+        is given landing craft. A fleet that cannot be improved is sent as it is.
+        Fills ``great_success_fleets`` and ``great_success_exp_for_fleet``.
+        """
+        self.great_success_fleets = {}
+        self.great_success_exp_for_fleet = {}
+
+        active_fleets = flt.fleets.fleets[flt.fleets.ACTIVE_FLEET_KEY]
+        to_send = [fleet.fleet_id for fleet in self.fleets_to_send]
+
+        # ships already in a fleet stay where they are: a fleet may only use free
+        # ships and its own, so a fleet that is sent as it is never loses a ship
+        busy_ids = set()
+        for fleet_id in range(1, 5):
+            if fleet_id not in active_fleets:
+                continue
+            busy_ids.update(
+                ship.production_id for ship in active_fleets[fleet_id].ships
+            )
+
+        free_pool = [
+            ship
+            for ships in self._build_exp_ship_pool().values()
+            for ship in ships
+            if ship.production_id not in busy_ids
+        ]
+        taken_ids = set()
+        planned_ships = {}
+
+        for fleet_id in to_send:
+            expedition = choice(cfg.config.expedition.expeditions_for_fleet(fleet_id))
+            self.great_success_exp_for_fleet[fleet_id] = expedition
+            plan = self._plan_great_success_fleet(
+                fleet_id, expedition, active_fleets[fleet_id], free_pool, taken_ids
+            )
+            if plan is None:
+                continue
+            taken_ids.update(plan.ship_ids)
+            planned_ships[fleet_id] = plan.ships
+
+        if not planned_ships:
+            return
+
+        landing_craft = self._count_free_landing_craft(active_fleets, planned_ships)
+        for fleet_id, ships in planned_ships.items():
+            fleet = Fleet(fleet_id, FleetEnum.EXPEDITION_PRESET, False)
+            for ship in ships:
+                temp_ship = copy.deepcopy(ship)
+                temp_ship.equipments = []
+                if temp_ship.slot_ex is not None:
+                    temp_ship.slot_ex = Equipment()
+                fleet.add_ship(temp_ship)
+            landing_craft = self._give_landing_craft(fleet.ships, landing_craft)
+            self.great_success_fleets[fleet_id] = fleet
+
+    def _plan_great_success_fleet(
+        self, fleet_id, expedition, current_fleet, free_pool, taken_ids
+    ):
+        """The plan for one fleet, or None when the fleet should be sent as it is."""
+        name = expedition.display_name
+        exp_data = self.get_expedition_static_data(expedition)
+        if exp_data is None:
+            Log.log_debug_1(
+                f"Great success: no data for {name}, fleet {fleet_id} kept."
+            )
+            return None
+        if gs.gs_type(expedition.value) != gs.GS_TYPE_NORMAL:
+            Log.log_msg(
+                f"Great success: {name} is a {gs.gs_type(expedition.value)} type "
+                f"expedition, not supported yet. Fleet {fleet_id} kept."
+            )
+            return None
+        if exp_data.get("reqDrum", 0) > 0:
+            Log.log_msg(
+                f"Great success: {name} needs drums, not supported yet. "
+                f"Fleet {fleet_id} kept."
+            )
+            return None
+
+        current_ships = list(current_fleet.ships)
+        current_ids = {ship.production_id for ship in current_ships}
+        current_rate = gs.normal_gs_rate(current_ships)
+
+        candidates = [ship for ship in free_pool if ship.production_id not in taken_ids]
+        pool_ids = {ship.production_id for ship in candidates}
+        for ship in current_ships:  # the fleet's own ships may stay
+            if ship.production_id in pool_ids or ship.production_id in taken_ids:
+                continue
+            if ship.damage is DamageStateEnum.HEAVY:
+                continue
+            if ship.production_id in rep.repair.ships_under_repair:
+                continue
+            candidates.append(ship)
+
+        plan = gs.plan_normal_fleet(
+            exp_data, candidates, current_ids, shp.ships.get_ship_family_id
+        )
+
+        if plan is None:
+            Log.log_msg(
+                f"Great success: not enough sparkled ships for {name}, "
+                f"fleet {fleet_id} sent as it is ({current_rate:.0f}%)."
+            )
+            return None
+        if plan.rate <= current_rate:
+            Log.log_msg(
+                f"Great success: fleet {fleet_id} already at {current_rate:.0f}% "
+                f"for {name}, kept."
+            )
+            return None
+        if set(plan.ship_ids) == current_ids:
+            return None
+
+        Log.log_success(
+            f"Great success: fleet {fleet_id} -> {name} with {len(plan.ships)} "
+            f"sparkled ships ({current_rate:.0f}% -> {plan.rate:.0f}%): "
+            f"{[ship.name_jp for ship in plan.ships]}"
+        )
+        return plan
+
+    def _count_free_landing_craft(self, active_fleets, planned_ships):
+        """Landing craft not held by a fleet that keeps its ships."""
+        count = sum(
+            1
+            for equipment in equ.equipment.equipment_pool[equ.equipment.ID]
+            if equipment.model_id == EXPEDITION_LANDING_CRAFT_MODEL_ID
+        )
+        for fleet_id in range(1, 5):
+            if fleet_id in planned_ships or fleet_id not in active_fleets:
+                continue
+            for ship in active_fleets[fleet_id].ships:
+                count -= sum(
+                    1
+                    for equipment in ship.equipments
+                    if equipment.model_id == EXPEDITION_LANDING_CRAFT_MODEL_ID
+                )
+        return max(count, 0)
+
+    def _give_landing_craft(self, ships, available, wanted=4):
+        """Load up to ``wanted`` landing craft on the ships that can carry them, as auto mode does."""
+        lc_models = [EXPEDITION_LANDING_CRAFT_MODEL_ID, 193]
+        for ship in ships:
+            if wanted <= 0 or available <= 0:
+                break
+            if len(
+                equ.equipment.is_available_equipments(
+                    ship, [Equipment(model_id=model_id) for model_id in lc_models]
+                )
+            ) != len(lc_models):
+                continue
+            count = min(wanted, ship.slot_num, available)
+            ship.equipments = [
+                Equipment(model_id=EXPEDITION_LANDING_CRAFT_MODEL_ID)
+                for _ in range(count)
+            ]
+            wanted -= count
+            available -= count
+        return available
 
     def _assign_ship(
         self,
@@ -806,6 +975,9 @@ class ExpeditionCore(CoreBase):
                 )
             ):
                 expedition = self.exp_for_fleet[fleet.fleet_id]
+            elif fleet.fleet_id in self.great_success_exp_for_fleet:
+                # the expedition the fleet was made up for
+                expedition = self.great_success_exp_for_fleet[fleet.fleet_id]
             else:
                 expedition = choice(
                     cfg.config.expedition.expeditions_for_fleet(fleet.fleet_id)

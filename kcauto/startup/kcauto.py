@@ -120,6 +120,11 @@ class Kcauto(object):
                         f"Failed to assign ships for self-balance expedition. Disabling expedition module."
                     )
                     return False
+            elif cfg.config.expedition.great_success_switch:
+                exp.expedition.plan_great_success_fleets()
+            else:
+                exp.expedition.great_success_fleets = {}
+                exp.expedition.great_success_exp_for_fleet = {}
 
             if exp.expedition.is_fleetswitch_needed():
                 if self._run_fleetswitch_logic("expedition") != 0:

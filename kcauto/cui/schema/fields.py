@@ -560,6 +560,13 @@ _FIELDS: tuple[Field, ...] = (
         choices=("auto",),
         nullable=True,
     ),
+    _bool(
+        "expedition.great_success_switch",
+        False,
+        "Great success ship switch",
+        "Before sending a fleet, swap in sparkled ships (with landing craft) when that raises the great success rate; cheapest fleet that reaches the highest rate. Normal-type expeditions only, ignored in auto mode.",
+        group="fleets",
+    ),
     _int(
         "expedition.desire_oil",
         350000,

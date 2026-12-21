@@ -105,6 +105,13 @@ class FleetPresetsCore(object):
     def _plan_expedition(self) -> list[Fleet]:
         Log.log_msg("Switching to Exp Preset.")
 
+        if exp.expedition.great_success_fleets:
+            # great success switch: only the fleets that were made up again
+            return [
+                exp.expedition.great_success_fleets[fleet_id]
+                for fleet_id in sorted(exp.expedition.great_success_fleets)
+            ]
+
         fleets = []
         fleet_id = flt.fleets.get_next_exp_fleet_id()
 
