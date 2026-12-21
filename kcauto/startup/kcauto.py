@@ -13,6 +13,7 @@ import quest.quest_core as qst
 import repair.repair_core as rep
 import resupply.resupply_core as res
 import scheduler.scheduler_core as sch
+import sparkle.sparkle_core as spk
 import ship_rotation.ship_rotation_core as rot
 import ships.ships_core as shp
 import ships.equipment_core as equ
@@ -581,6 +582,12 @@ class Kcauto(object):
                 )
 
         return 0
+
+    def run_sparkle_logic(self):
+        """Auto sparkle: one 1-1 sortie (or one fleet 1 switch) per loop, see sparkle.sparkle_core."""
+        if spk.sparkle.run():
+            self.end_loop_at_port = True
+            sts.stats.set_print_loop_end_stats()
 
     def run_ship_rotation_logic(self, back_to_home=False):
 

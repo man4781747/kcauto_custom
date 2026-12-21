@@ -1,0 +1,1285 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kcauto_custom</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f1f4; --border: #dfe2e8;
+  --text: #1d2129; --muted: #6b7280; --faint: #9aa1ad;
+  --accent: #2f6fd6; --ok: #1f8a4c; --warn: #b26a00; --err: #c62f2f; --sleep: #6b4fc4;
+  --ok-bg: #e3f4ea; --warn-bg: #fbf0dc; --err-bg: #fbe5e5; --sleep-bg: #ece7fa; --idle-bg: #eceef2;
+  --log-bg: #fbfbfc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --panel-2: #23272e; --border: #2e333b;
+    --text: #e4e6ea; --muted: #9098a5; --faint: #646c78;
+    --accent: #6ea2f5; --ok: #5cc58a; --warn: #e3a645; --err: #ef6b6b; --sleep: #a790f0;
+    --ok-bg: #1d3327; --warn-bg: #3a2f1b; --err-bg: #3d2224; --sleep-bg: #2b2540; --idle-bg: #262a31;
+    --log-bg: #171a1f;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif;
+}
+.num, time, .mono { font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+button {
+  font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 12px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .4; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
+
+header {
+  position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 20px;
+}
+header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+header .cfg { color: var(--muted); }
+.proc { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.proc .meta { color: var(--muted); font-size: 13px; }
+.controls { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.controls label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; margin-right: 6px; }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 1px 10px; border-radius: 999px;
+  font-size: 13px; font-weight: 600; background: var(--idle-bg); color: var(--muted); white-space: nowrap;
+}
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.pill.err { background: var(--err-bg); color: var(--err); }
+.pill.sleep { background: var(--sleep-bg); color: var(--sleep); }
+.pill.plain::before { display: none; }
+.pill.exp { color: var(--accent); }
+
+#banners { padding: 0 20px; }
+.banner { margin-top: 12px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner.err { background: var(--err-bg); color: var(--err); }
+.banner.info { background: var(--idle-bg); color: var(--muted); }
+
+main {
+  padding: 16px 20px 24px; display: grid; gap: 16px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.card h2 {
+  font-size: 13px; font-weight: 650; color: var(--muted); margin: 0 0 10px;
+  display: flex; align-items: center; gap: 8px; letter-spacing: .02em;
+}
+.card h2 .right { margin-left: auto; font-weight: 400; color: var(--faint); }
+.span-4 { grid-column: span 4; } .span-5 { grid-column: span 5; } .span-7 { grid-column: span 7; }
+.span-8 { grid-column: span 8; } .span-12 { grid-column: span 12; }
+@media (max-width: 1100px) { .span-4, .span-5, .span-7, .span-8 { grid-column: span 6; } }
+@media (max-width: 720px) { main > .card { grid-column: span 12; } header { padding: 10px 12px; } main { padding: 12px; } }
+.stale { opacity: .55; }
+
+/* now */
+.phase { font-size: 22px; font-weight: 650; margin: 0 0 2px; }
+.sub { color: var(--muted); font-size: 13px; }
+.modules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.module { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; }
+.module .name { font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+.module .detail { color: var(--muted); font-size: 12px; min-height: 18px; }
+
+/* timeline */
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li {
+  display: grid; grid-template-columns: 64px 92px minmax(0, 1fr); gap: 10px; align-items: center;
+  padding: 7px 0; border-top: 1px solid var(--border);
+}
+.timeline li:first-child { border-top: none; }
+.timeline .clock { color: var(--muted); }
+.timeline .cd { font-weight: 600; text-align: right; }
+.timeline .label { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.timeline .label span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline .due .cd { color: var(--warn); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+.k-expedition_return { background: var(--accent); } .k-sortie { background: var(--err); }
+.k-pvp { background: var(--warn); } .k-repair_complete { background: var(--ok); }
+.k-scheduler_rule, .k-scheduler_wake { background: var(--sleep); }
+.empty { color: var(--faint); font-size: 13px; padding: 6px 0; }
+
+/* fleets */
+.fleets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.fleet { background: var(--panel-2); border-radius: 8px; padding: 10px; }
+.fleet .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+.fleet .head b { font-weight: 650; }
+.fleet .ret { font-size: 12px; color: var(--muted); margin-bottom: 6px; min-height: 18px; }
+.ships { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.ships li { display: grid; grid-template-columns: minmax(0, 1fr) 46px 34px; gap: 6px; padding: 1px 0; }
+.ships .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ships .lv, .ships .mo { color: var(--muted); text-align: right; }
+.d-MINOR .n { color: var(--warn); } .d-MODERATE .n { color: var(--err); } .d-HEAVY .n { color: var(--err); font-weight: 700; }
+.d-REPAIRING .n { color: var(--ok); }
+.mo.hi { color: var(--ok); } .mo.lo { color: var(--warn); } .mo.vlo { color: var(--err); }
+
+/* scheduler */
+.rules { list-style: none; margin: 0; padding: 0; }
+.rules li { padding: 7px 0; border-top: 1px solid var(--border); display: flex; gap: 10px; align-items: flex-start; }
+.rules li:first-child { border-top: none; }
+.rules .txt { flex: 1; min-width: 0; }
+.rules .when { color: var(--muted); font-size: 12px; }
+.rules li.done .txt { color: var(--faint); }
+
+/* stats */
+.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.kv div { background: var(--panel-2); border-radius: 8px; padding: 6px 10px; }
+.kv dt { color: var(--muted); font-size: 12px; }
+.kv dd { margin: 0; font-size: 17px; font-weight: 600; }
+.subhead { font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
+.docks { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+/* log */
+.logbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.logbar input[type=search] {
+  font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); min-width: 200px;
+}
+.logbar label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; }
+#log {
+  height: 420px; overflow: auto; background: var(--log-bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+}
+#log .ln { display: block; }
+#log .ln.sys { color: var(--accent); font-style: italic; }
+#log .c91 { color: var(--err); } #log .c92 { color: var(--ok); } #log .c93 { color: var(--warn); }
+#log .c94 { color: var(--text); } #log .dbg { color: var(--muted); }
+#log .t { color: var(--faint); margin-right: 8px; }
+
+/* tabs */
+.tabs { display: flex; gap: 2px; background: var(--panel-2); border-radius: 8px; padding: 2px; }
+.tabs button { border: none; background: transparent; padding: 4px 14px; border-radius: 6px; color: var(--muted); }
+.tabs button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
+.tabs .badge { margin-left: 6px; font-size: 11px; color: var(--warn); }
+
+/* settings */
+#viewConfig { padding: 16px 20px 24px; }
+.cfgbar {
+  display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px;
+  position: sticky; top: 58px; z-index: 4;
+}
+.cfgbar .path { color: var(--muted); font-size: 13px; }
+.cfgbar .grow { flex: 1; }
+.cfgbar input[type=search] {
+  font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); min-width: 180px;
+}
+.cfgbar label { color: var(--muted); font-size: 13px; display: flex; gap: 4px; align-items: center; }
+#cfgBanners .banner { margin-top: 10px; }
+#cfgBanners .banner button { margin-left: 10px; padding: 2px 10px; }
+.cfgwrap { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; margin-top: 14px; align-items: start; }
+@media (max-width: 720px) { .cfgwrap { grid-template-columns: minmax(0, 1fr); } #viewConfig { padding: 12px; } .cfgbar { position: static; } }
+#cfgNav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 130px; }
+@media (max-width: 720px) { #cfgNav { position: static; flex-direction: row; flex-wrap: wrap; } }
+#cfgNav button {
+  text-align: left; border: none; background: transparent; padding: 6px 10px; border-radius: 6px;
+  display: flex; align-items: center; gap: 6px;
+}
+#cfgNav button.on { background: var(--panel); box-shadow: 0 0 0 1px var(--border); font-weight: 600; }
+#cfgNav .cnt { margin-left: auto; font-size: 11px; border-radius: 999px; padding: 0 6px; }
+#cfgNav .cnt.err { background: var(--err-bg); color: var(--err); }
+#cfgNav .cnt.chg { background: var(--warn-bg); color: var(--warn); }
+.fgroup { margin-bottom: 16px; }
+.fgroup > h3 { font-size: 13px; font-weight: 650; color: var(--muted); margin: 0 0 8px; }
+.frow {
+  display: grid; grid-template-columns: minmax(180px, 2fr) minmax(0, 3fr); gap: 4px 16px;
+  padding: 10px 0; border-top: 1px solid var(--border);
+}
+.card .frow:first-of-type { border-top: none; }
+@media (max-width: 900px) { .frow { grid-template-columns: minmax(0, 1fr); } }
+.flabel { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.flabel label { font-weight: 600; }
+.fkey { color: var(--faint); font-size: 11.5px; }
+.fhelp { color: var(--muted); font-size: 12.5px; grid-column: 1; }
+@media (min-width: 901px) { .fhelp { grid-row: 2; } .fctl { grid-row: 1 / span 2; grid-column: 2; } }
+.frow.changed .flabel label::after { content: " ●"; color: var(--warn); font-size: 11px; }
+.fctl { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.fctl .line { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.fctl input[type=text], .fctl input[type=number], .fctl select, .fctl textarea {
+  font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); min-width: 0;
+}
+.fctl input[type=text], .fctl select { width: min(100%, 320px); }
+.fctl input[type=number] { width: 110px; }
+.fctl .recipe input[type=number] { width: 86px; }
+.fctl textarea { width: 100%; resize: vertical; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.fctl .bad { border-color: var(--err); }
+.fctl .mini { padding: 2px 8px; font-size: 12px; }
+.fctl .sub { font-size: 12px; }
+.switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.switch input { width: 34px; height: 18px; appearance: none; background: var(--border); border-radius: 999px; position: relative; cursor: pointer; margin: 0; }
+.switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .12s; }
+.switch input:checked { background: var(--accent); }
+.switch input:checked::after { left: 18px; }
+.issue { font-size: 12.5px; padding: 2px 8px; border-radius: 6px; }
+.issue.error { background: var(--err-bg); color: var(--err); }
+.issue.warning { background: var(--warn-bg); color: var(--warn); }
+.issue.danger { background: var(--sleep-bg); color: var(--sleep); }
+.tag { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--sleep-bg); color: var(--sleep); }
+details.adv > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 8px 0 2px; }
+#toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10;
+  background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.2); max-width: 90vw;
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>kcauto_custom</h1>
+  <span class="cfg" id="cfg"></span>
+  <nav class="tabs">
+    <button data-view="monitor" data-i18n="tab_monitor"></button>
+    <button data-view="config"><span data-i18n="tab_config"></span><span class="badge" id="tabBadge"></span></button>
+  </nav>
+  <div class="proc">
+    <span class="pill" id="procState">—</span>
+    <span class="pill warn" id="waitEnter" hidden></span>
+    <span class="meta num" id="procMeta"></span>
+  </div>
+  <div class="controls">
+    <label title=""><input type="checkbox" id="debug"> <span data-i18n="debug"></span></label>
+    <button class="primary" id="btnStart" data-i18n="start"></button>
+    <button id="btnEnter" data-i18n="enter" hidden></button>
+    <button id="btnPause" data-i18n="pause"></button>
+    <button id="btnRestart" data-i18n="restart"></button>
+    <button class="danger" id="btnStop" data-i18n="stop"></button>
+    <button id="btnLang" title="Language">中 / EN</button>
+  </div>
+</header>
+<div id="banners"></div>
+<main id="viewMonitor">
+  <section class="card span-4" id="cardNow">
+    <h2><span data-i18n="now"></span><span class="right num" id="snapAge"></span></h2>
+    <p class="phase" id="phase">—</p>
+    <div class="sub num" id="phaseSince"></div>
+    <div class="modules" id="modules"></div>
+  </section>
+
+  <section class="card span-8" id="cardUpcoming">
+    <h2><span data-i18n="upcoming"></span><span class="right" id="clock"></span></h2>
+    <ul class="timeline" id="timeline"></ul>
+  </section>
+
+  <section class="card span-7" id="cardFleets">
+    <h2 data-i18n="fleets"></h2>
+    <div class="fleets" id="fleets"></div>
+  </section>
+
+  <section class="card span-5" id="cardScheduler">
+    <h2><span data-i18n="scheduler"></span><span class="right" id="schedState"></span></h2>
+    <ul class="rules" id="rules"></ul>
+  </section>
+
+  <section class="card span-12" id="cardStats">
+    <h2><span data-i18n="stats"></span><span class="right num" id="runFor"></span></h2>
+    <dl class="kv" id="stats"></dl>
+    <div class="subhead" data-i18n="resources"></div>
+    <dl class="kv" id="resources"></dl>
+    <div class="subhead" data-i18n="docks"></div>
+    <div class="docks" id="docks"></div>
+  </section>
+
+  <section class="card span-12">
+    <h2 data-i18n="log"></h2>
+    <div class="logbar">
+      <input type="search" id="logFilter" data-i18n-ph="filter">
+      <label><input type="checkbox" id="logDebug" checked> <span data-i18n="showDebug"></span></label>
+      <label><input type="checkbox" id="logFollow" checked> <span data-i18n="follow"></span></label>
+      <button id="logClear" data-i18n="clear"></button>
+    </div>
+    <div id="log" class="mono"></div>
+  </section>
+</main>
+
+<div id="viewConfig" hidden>
+  <div class="cfgbar">
+    <span class="path mono" id="cfgPath"></span>
+    <span class="pill plain" id="cfgDirty"></span>
+    <span class="grow"></span>
+    <input type="search" id="cfgSearch" data-i18n-ph="cfg_search">
+    <label><input type="checkbox" id="cfgAdvanced"> <span data-i18n="cfg_advanced"></span></label>
+    <button id="cfgRevert" data-i18n="cfg_revertAll"></button>
+    <button id="cfgReload" data-i18n="cfg_reload"></button>
+    <button id="cfgSave" data-i18n="cfg_save"></button>
+    <button class="primary" id="cfgApply"></button>
+  </div>
+  <div id="cfgBanners"></div>
+  <div class="cfgwrap">
+    <nav id="cfgNav"></nav>
+    <div id="cfgBody"></div>
+  </div>
+</div>
+<div id="toast" hidden></div>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ i18n
+const I18N = {
+  zh: {
+    start: "啟動", stop: "停止", pause: "暫停", resume: "繼續", restart: "重新啟動", enter: "送出 Enter",
+    debug: "除錯輸出", now: "現在", upcoming: "接下來", fleets: "艦隊", scheduler: "排程器", stats: "統計",
+    resources: "資源", docks: "入渠船塢", log: "執行紀錄", filter: "篩選紀錄…", showDebug: "顯示除錯訊息",
+    follow: "自動捲動", clear: "清除畫面",
+    st_running: "執行中", st_paused: "已暫停", st_stopped: "已停止", waitEnter: "等待 Enter",
+    st_offline: "離線", extSuffix: "（外部）",
+    since: "開始於", nextLoop: "下一圈", updatedAgo: "快照 {a}前更新", sec: "{n} 秒", min: "{n} 分",
+    ph_starting: "啟動中", ph_initializing: "初始化", ph_expedition: "遠征", ph_factory: "工廠",
+    ph_pvp: "演習", ph_combat: "出擊", ph_repair: "入渠", ph_ship_rotation: "艦船輪替",
+    ph_scheduler: "排程器", ph_idle: "待機", ph_sleeping: "休眠中（排程器）", ph_recovering: "錯誤復原中",
+    ph_stopped: "已結束",
+    m_expedition: "遠征", m_pvp: "演習", m_combat: "出擊", m_quest: "任務",
+    on: "開", off: "關", disabledSince: "停用於", nextSortie: "下次出擊", nextPvp: "下次演習",
+    k_expedition_return: "第 {fleet} 艦隊遠征{exp}回港", k_sortie: "出擊", k_pvp: "演習",
+    k_repair_complete: "入渠完成", k_next_loop: "下一圈", due: "到期",
+    noUpcoming: "目前沒有已排定的事件",
+    fleet: "第 {n} 艦隊", atBase: "在港", onExp: "遠征 {e}", onExpNoId: "遠征中", returnsAt: "{t} 回港 · {cd}",
+    unused: "未使用", noShips: "沒有艦船",
+    r_waiting: "等待觸發", r_sleeping: "休眠中", r_done: "已觸發", at: "{t} · {cd}", wakeAt: "{t} 喚醒 · {cd}",
+    afterRuns: "累計達 {n} 次時", schedOff: "未啟用", schedOn: "啟用中", schedSleeping: "kcauto 休眠中",
+    noRules: "沒有排程規則",
+    s_loop_count: "迴圈", s_combat_sorties: "出擊", s_nodes_fought: "戰鬥節點", s_ships_rescued: "撈船",
+    s_expeditions_sent: "遠征派出", s_expeditions_received: "遠征回收", s_pvp_done: "演習",
+    s_repairs_done: "入渠", s_buckets_used: "高速修復", s_resupplies_done: "補給",
+    s_quests_turned_in: "任務完成", s_recoveries_done: "復原",
+    r_fuel: "燃料", r_ammo: "彈藥", r_steel: "鋼材", r_bauxite: "鋁土", r_bucket: "高速修復", r_dev_mat: "開發資材",
+    dockFree: "空閒 {a} / {n}", dockDone: "{t} 完成 · {cd}", runFor: "已執行 {d}",
+    b_offline: "無法連線到 web 伺服器，正在重試…",
+    b_external: "這個 kcauto 不是由此伺服器啟動的（PID {pid}），只能查看狀態，無法控制。",
+    b_paused: "kcauto 已暫停，畫面資料停在 {t}。",
+    b_old: "kcauto 未執行，以下是上次執行留下的資料（{t}）。",
+    b_none: "還沒有狀態資料。啟動 kcauto 後，第一圈開始就會顯示。",
+    b_error: "最近一次錯誤：{type}（{t}）",
+    b_snapErr: "狀態快照讀取失敗：{e}",
+    c_stop: "確定要停止 kcauto 嗎？", c_restart: "確定要重新啟動 kcauto 嗎？",
+    failed: "操作失敗：",
+    tab_monitor: "監控", tab_config: "設定",
+    cfg_search: "搜尋設定…", cfg_advanced: "顯示進階", cfg_revertAll: "復原全部", cfg_reload: "重新載入",
+    cfg_save: "儲存", cfg_applyStart: "儲存並啟動", cfg_applyRestart: "儲存並重新啟動",
+    cfg_changes: "{n} 項未儲存", cfg_clean: "沒有未儲存的變更", cfg_newFile: "設定檔還不存在，儲存後會建立（{f}）。",
+    cfg_errCount: "{n} 個錯誤", cfg_revert: "復原", cfg_default: "預設值", cfg_disable: "停用",
+    cfg_listHint: "每行一項，也可以用逗號分隔", cfg_jsonErr: "JSON 格式錯誤：", cfg_other: "其他（未知欄位）",
+    cfg_unknownHint: "這些欄位不在 schema 裡，儲存時會原樣保留，這裡只能查看。", cfg_advancedFold: "進階設定（{n}）",
+    cfg_hotReload: "kcauto 執行中。只按「儲存」的話，kcauto 下一圈會自動重讀出擊、遠征、演習、任務、排程器的設定；其他設定要重新啟動才會生效。",
+    cfg_external: "kcauto 在這個伺服器之外執行中（PID {pid}）：可以儲存，但無法從這裡重新啟動。",
+    cfg_conflict: "設定檔在載入後被其他程式改過（例如 CUI 或手動編輯）。重新載入會丟掉這裡未儲存的變更。",
+    cfg_confirmDanger: "以下是有風險的設定，確定要儲存嗎？\n\n{keys}",
+    cfg_confirmRestart: "儲存設定並重新啟動 kcauto？", cfg_confirmStart: "儲存設定並啟動 kcauto？",
+    cfg_saved: "已儲存 {f}", cfg_savedApplied: "已儲存 {f}，kcauto 已重新啟動", cfg_nothing: "沒有變更",
+    cfg_hasErrors: "還有 {n} 個錯誤，修正後才能儲存。", cfg_loadFail: "讀取設定失敗：", cfg_noMatch: "找不到符合的設定",
+    cfg_applyFail: "設定已儲存，但無法啟動 kcauto：", cfg_danger: "風險", cfg_null: "（未設定）",
+    forced_combat_on: "出擊已開啟，艦船輪替和被動入渠被強制關閉。",
+    forced_combat_off: "出擊已關閉，已自動開啟艦船輪替和被動入渠。",
+    cm_general: "一般", cm_combat: "出擊", cm_expedition: "遠征", cm_pvp: "演習", cm_quest: "任務",
+    cm_factory: "工廠", cm_scheduler: "排程器", cm_passive_repair: "被動入渠", cm_ship_rotation: "艦船輪替",
+    cm_event_reset: "活動重置", cm_other: "其他",
+    g_basic: "基本", g_fatigue: "疲勞", g_repair: "入渠", g_routing: "路線", g_lbas: "基地航空隊", g_ports: "連接埠",
+    g_fleets: "艦隊", g_resources: "資源", g_build: "建造", g_develop: "開發",
+  },
+  en: {
+    start: "Start", stop: "Stop", pause: "Pause", resume: "Resume", restart: "Restart", enter: "Send Enter",
+    debug: "Debug output", now: "Now", upcoming: "Upcoming", fleets: "Fleets", scheduler: "Scheduler", stats: "Stats",
+    resources: "Resources", docks: "Repair docks", log: "Log", filter: "Filter log…", showDebug: "Show debug",
+    follow: "Follow", clear: "Clear view",
+    st_running: "Running", st_paused: "Paused", st_stopped: "Stopped", waitEnter: "Waiting for Enter",
+    st_offline: "offline", extSuffix: " (ext)",
+    since: "since", nextLoop: "Next loop", updatedAgo: "updated {a} ago", sec: "{n}s", min: "{n}m",
+    ph_starting: "Starting", ph_initializing: "Initializing", ph_expedition: "Expedition", ph_factory: "Factory",
+    ph_pvp: "PvP", ph_combat: "Combat", ph_repair: "Repair", ph_ship_rotation: "Ship rotation",
+    ph_scheduler: "Scheduler", ph_idle: "Idle", ph_sleeping: "Sleeping (scheduler)", ph_recovering: "Recovering",
+    ph_stopped: "Exited",
+    m_expedition: "Expedition", m_pvp: "PvP", m_combat: "Combat", m_quest: "Quest",
+    on: "ON", off: "OFF", disabledSince: "disabled at", nextSortie: "Next sortie", nextPvp: "Next PvP",
+    k_expedition_return: "Fleet {fleet} returns from expedition{exp}", k_sortie: "Sortie", k_pvp: "PvP",
+    k_repair_complete: "Repair completes", k_next_loop: "Next loop", due: "due",
+    noUpcoming: "Nothing scheduled",
+    fleet: "Fleet {n}", atBase: "At base", onExp: "Expedition {e}", onExpNoId: "On expedition",
+    returnsAt: "returns {t} · {cd}", unused: "Unused", noShips: "No ships",
+    r_waiting: "Waiting", r_sleeping: "Sleeping", r_done: "Fired", at: "{t} · {cd}", wakeAt: "wakes {t} · {cd}",
+    afterRuns: "at {n} runs", schedOff: "Disabled", schedOn: "Enabled", schedSleeping: "kcauto sleeping",
+    noRules: "No rules",
+    s_loop_count: "Loops", s_combat_sorties: "Sorties", s_nodes_fought: "Nodes", s_ships_rescued: "Rescued",
+    s_expeditions_sent: "Exp. sent", s_expeditions_received: "Exp. received", s_pvp_done: "PvP",
+    s_repairs_done: "Repairs", s_buckets_used: "Buckets", s_resupplies_done: "Resupplies",
+    s_quests_turned_in: "Quests", s_recoveries_done: "Recoveries",
+    r_fuel: "Fuel", r_ammo: "Ammo", r_steel: "Steel", r_bauxite: "Bauxite", r_bucket: "Buckets", r_dev_mat: "Dev mats",
+    dockFree: "{a} / {n} free", dockDone: "done {t} · {cd}", runFor: "running {d}",
+    b_offline: "Cannot reach the web server, retrying…",
+    b_external: "This kcauto was not started by this server (PID {pid}): status only, no control.",
+    b_paused: "kcauto is paused; data as of {t}.",
+    b_old: "kcauto is not running; showing data from the last run ({t}).",
+    b_none: "No status yet. It appears once kcauto starts its first loop.",
+    b_error: "Last error: {type} ({t})",
+    b_snapErr: "Cannot read the status snapshot: {e}",
+    c_stop: "Stop kcauto?", c_restart: "Restart kcauto?",
+    failed: "Failed: ",
+    tab_monitor: "Monitor", tab_config: "Settings",
+    cfg_search: "Search settings…", cfg_advanced: "Show advanced", cfg_revertAll: "Revert all", cfg_reload: "Reload",
+    cfg_save: "Save", cfg_applyStart: "Save & start", cfg_applyRestart: "Save & restart",
+    cfg_changes: "{n} unsaved", cfg_clean: "No unsaved changes", cfg_newFile: "The config file does not exist yet; saving creates it ({f}).",
+    cfg_errCount: "{n} error(s)", cfg_revert: "Revert", cfg_default: "Default", cfg_disable: "disable",
+    cfg_listHint: "One item per line (commas work too)", cfg_jsonErr: "Invalid JSON: ", cfg_other: "Other (unknown keys)",
+    cfg_unknownHint: "These keys are not in the schema. They are kept as they are when saving; view only.", cfg_advancedFold: "Advanced ({n})",
+    cfg_hotReload: "kcauto is running. With Save only, kcauto reloads the combat, expedition, PvP, quest and scheduler settings on its next loop; other settings need a restart.",
+    cfg_external: "kcauto is running outside this server (PID {pid}): you can save, but not restart it from here.",
+    cfg_conflict: "The config file was changed after it was loaded (by the CUI or by hand, for example). Reloading drops the unsaved changes here.",
+    cfg_confirmDanger: "These settings are risky. Save anyway?\n\n{keys}",
+    cfg_confirmRestart: "Save the config and restart kcauto?", cfg_confirmStart: "Save the config and start kcauto?",
+    cfg_saved: "Saved {f}", cfg_savedApplied: "Saved {f}; kcauto restarted", cfg_nothing: "Nothing changed",
+    cfg_hasErrors: "{n} error(s) left; fix them before saving.", cfg_loadFail: "Cannot load the config: ", cfg_noMatch: "No matching settings",
+    cfg_applyFail: "Saved, but kcauto could not be started: ", cfg_danger: "risky", cfg_null: "(not set)",
+    forced_combat_on: "Combat is on: ship rotation and passive repair were forced off.",
+    forced_combat_off: "Combat is off: ship rotation and passive repair were turned on.",
+    cm_general: "General", cm_combat: "Combat", cm_expedition: "Expedition", cm_pvp: "PvP", cm_quest: "Quest",
+    cm_factory: "Factory", cm_scheduler: "Scheduler", cm_passive_repair: "Passive repair", cm_ship_rotation: "Ship rotation",
+    cm_event_reset: "Event reset", cm_other: "Other",
+    g_basic: "Basic", g_fatigue: "Fatigue", g_repair: "Repair", g_routing: "Routing", g_lbas: "LBAS", g_ports: "Ports",
+    g_fleets: "Fleets", g_resources: "Resources", g_build: "Construction", g_develop: "Development",
+  },
+};
+let lang = localStorage.getItem("kcauto_lang") || "zh";  // Chinese unless English was picked
+function t(key, vars) {
+  let s = (I18N[lang] && I18N[lang][key]) ?? I18N.en[key] ?? key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
+  return s;
+}
+function applyStaticI18n() {
+  document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-ph]")) el.placeholder = t(el.dataset.i18nPh);
+}
+
+// ------------------------------------------------------------------ helpers
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v; else el.setAttribute(k, v);
+  }
+  for (const c of children.flat()) if (c != null) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+const pad = (n) => String(n).padStart(2, "0");
+function fmtClock(d) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function fmtClockSec(d) { return `${fmtClock(d)}:${pad(d.getSeconds())}`; }
+function fmtWhen(d) {
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return fmtClock(d);
+  return `${d.getMonth() + 1}/${d.getDate()} ${fmtClock(d)}`;
+}
+function fmtDur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const d = Math.floor(sec / 86400), hh = Math.floor(sec % 86400 / 3600), mm = Math.floor(sec % 3600 / 60), ss = sec % 60;
+  if (d) return `${d}d ${hh}:${pad(mm)}`;
+  if (hh) return `${hh}:${pad(mm)}:${pad(ss)}`;
+  return `${mm}:${pad(ss)}`;
+}
+// countdown element, refreshed every second by tick()
+function cd(iso) {
+  const el = h("span", { class: "num countdown", "data-at": iso });
+  updateCountdown(el);
+  return el;
+}
+function updateCountdown(el) {
+  const diff = (new Date(el.dataset.at) - Date.now()) / 1000;
+  el.textContent = diff <= 0 ? t("due") : fmtDur(diff);
+  const li = el.closest(".timeline li");
+  if (li) li.classList.toggle("due", diff <= 0);
+}
+function fmtAgo(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return t("sec", { n: sec });
+  if (sec < 3600) return t("min", { n: Math.floor(sec / 60) });
+  return fmtDur(sec);
+}
+function fmtBytes(n) { return n > 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : Math.round(n / (1 << 20)) + " MB"; }
+
+// ------------------------------------------------------------------ api
+async function api(path, method = "GET", body) {
+  const res = await fetch(path, {
+    method, headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined, credentials: "same-origin",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const d = data.detail;
+    const err = new Error((d && typeof d === "object" ? d.message : d) || res.statusText);
+    err.status = res.status;
+    err.detail = d;
+    throw err;
+  }
+  return data;
+}
+
+let status = null;      // last /api/status
+let offline = false;
+
+async function refresh() {
+  try {
+    status = await api("/api/status");
+    offline = false;
+  } catch (e) {
+    offline = true;
+  }
+  render();
+}
+
+async function act(path, body) {
+  for (const b of document.querySelectorAll(".controls button")) b.disabled = true;
+  try {
+    const p = await api(path, "POST", body);
+    if (status) status.process = p;
+  } catch (e) {
+    alert(t("failed") + e.message);
+  }
+  await refresh();
+}
+
+// ------------------------------------------------------------------ render
+function render() {
+  renderHeader();
+  renderBanners();
+  const snap = status && status.snapshot;
+  const dim = !status || !status.live || status.process.state === "paused";
+  for (const id of ["cardNow", "cardUpcoming", "cardFleets", "cardScheduler", "cardStats"])
+    $(id).classList.toggle("stale", !!snap && dim);
+  renderNow(snap);
+  renderUpcoming(snap);
+  renderFleets(snap);
+  renderScheduler(snap);
+  renderStats(snap);
+  if (!$("viewConfig").hidden) renderConfigBar();
+}
+
+function renderHeader() {
+  const p = status ? status.process : null;
+  const ext = status && status.external;
+  $("cfg").textContent = p ? p.config_name : "";
+  const st = p ? (ext ? "running" : p.state) : "stopped";
+  const pill = $("procState");
+  pill.textContent = offline ? t("st_offline") : t("st_" + st) + (ext ? t("extSuffix") : "");
+  pill.className = "pill " + (offline ? "err" : { running: "ok", paused: "warn", stopped: "" }[st]);
+  $("waitEnter").hidden = !(p && p.waiting_enter);
+  $("waitEnter").textContent = t("waitEnter");
+  $("procMeta").textContent = p && p.sample
+    ? `PID ${p.pid} · ${fmtDur(p.sample.uptime)} · CPU ${p.sample.cpu.toFixed(0)}% · ${fmtBytes(p.sample.rss)}`
+    : "";
+  const running = p && p.state !== "stopped";
+  $("btnStart").disabled = offline || !p || running || ext;
+  $("btnStop").disabled = offline || !running;
+  $("btnRestart").disabled = offline || !p || ext;
+  $("btnPause").disabled = offline || !running;
+  $("btnPause").textContent = p && p.state === "paused" ? t("resume") : t("pause");
+  $("btnEnter").hidden = !(p && p.waiting_enter);
+  $("btnEnter").disabled = offline;
+  $("debug").checked = !!(p && p.debug);
+  $("debug").disabled = offline || running;
+}
+
+function renderBanners() {
+  const box = $("banners");
+  box.replaceChildren();
+  const add = (cls, text) => box.append(h("div", { class: "banner " + cls }, text));
+  if (offline) return add("err", t("b_offline"));
+  if (!status) return;
+  const snap = status.snapshot;
+  if (status.error) add("err", t("b_snapErr", { e: status.error }));
+  if (status.external) add("warn", t("b_external", { pid: snap.pid }));
+  if (!snap) { if (!status.error) add("info", t("b_none")); return; }
+  const written = snap.written_at ? fmtWhen(new Date(snap.written_at)) : "?";
+  if (status.process.state === "paused") add("warn", t("b_paused", { t: written }));
+  else if (!status.live) add("info", t("b_old", { t: written }));
+  const err = snap.state && snap.state.last_error;
+  if (err && status.live) add("warn", t("b_error", { type: err.type, t: fmtWhen(new Date(err.at)) }));
+}
+
+function sectionError(container, sec) {
+  if (sec && sec.error) { container.replaceChildren(h("div", { class: "empty" }, sec.error)); return true; }
+  return false;
+}
+
+function renderNow(snap) {
+  const st = snap && snap.state;
+  $("phase").textContent = st ? t("ph_" + st.phase) : "—";
+  const since = $("phaseSince");
+  since.replaceChildren();
+  if (st && st.phase_since) since.append(`${t("since")} ${fmtClockSec(new Date(st.phase_since))}`);
+  if (st && st.next_loop_at && ["idle", "sleeping"].includes(st.phase) && status.live)
+    since.append(" · ", `${t("nextLoop")} `, cd(st.next_loop_at));
+  $("snapAge").textContent = snap && status.age != null ? t("updatedAgo", { a: fmtAgo(status.age) }) : "";
+
+  const box = $("modules");
+  box.replaceChildren();
+  if (!snap) return;
+  if (sectionError(box, snap.modules)) return;
+  for (const key of ["expedition", "combat", "pvp", "quest"]) {
+    const m = snap.modules[key];
+    if (!m) continue;
+    const detail = h("div", { class: "detail num" });
+    if (!m.enabled && m.disabled_since) detail.append(`${t("disabledSince")} ${fmtWhen(new Date(m.disabled_since))}`);
+    else if (m.enabled && key === "combat" && m.next_sortie_at) detail.append(`${t("nextSortie")} `, cd(m.next_sortie_at));
+    else if (m.enabled && key === "pvp" && m.next_pvp_at) detail.append(`${t("nextPvp")} `, cd(m.next_pvp_at));
+    box.append(h("div", { class: "module" },
+      h("div", { class: "name" }, t("m_" + key),
+        h("span", { class: "pill plain " + (m.enabled ? "ok" : "") }, m.enabled ? t("on") : t("off"))),
+      detail));
+  }
+}
+
+// kcauto describes a scheduler rule in English (ScheduleRule.__str__):
+//   "<Stop|Sleep> <module>[ for ~HH:MM][ after <N> <Sorties Run|...>| after rescuing <ship> (#n)| after port is full| after clearing map]."
+// In Chinese it is rebuilt from those parts; text in any other shape is shown as it is.
+function ruleText(text) {
+  if (lang !== "zh" || !text) return text;
+  const m = /^(Stop|Sleep) (.+?)(?: for ~(\d+):(\d+))?(?: after (?:rescuing (.+)|port is full|clearing map|(\d+) (.+)))?\.$/.exec(text);
+  if (!m) return text;
+  const [, action, mod, hh, mm, ship, runs, what] = m;
+  const lower = mod.toLowerCase();
+  const module = lower === "kcauto" ? "kcauto"
+    : lower.startsWith("combat") ? "出擊" : lower.startsWith("expedition") ? "遠征"
+    : lower.startsWith("pvp") ? "演習" : mod;
+  let cond = "";
+  if (ship) cond = `撈到 ${ship} 後`;
+  else if (text.includes(" after port is full")) cond = "港口滿了之後";
+  else if (text.includes(" after clearing map")) cond = "海域攻略完成後";
+  else if (runs) {
+    const w = what.toLowerCase();
+    const kind = w.startsWith("sortie") ? "出擊" : w.startsWith("expedition") ? "遠征" : w.startsWith("pvp") ? "演習" : what;
+    cond = `${kind} ${runs} 次後`;
+  }
+  const length = hh ? ` 約 ${+hh ? `${+hh} 小時` : ""}${+mm ? ` ${+mm} 分` : ""}`.replace("約  ", "約 ") : "";
+  const verb = action === "Sleep" ? `休眠 ${module}${length}` : `停止${module === "kcauto" ? " kcauto" : module}`;
+  return cond + verb;
+}
+
+function eventLabel(e) {
+  if (e.kind === "expedition_return") {
+    const m = /expedition (\S+)$/.exec(e.label || "");
+    return t("k_expedition_return", { fleet: e.fleet, exp: m ? ` ${m[1]} ` : "" });
+  }
+  if (e.kind.startsWith("scheduler")) return ruleText(e.label);
+  return t("k_" + e.kind);
+}
+
+function renderUpcoming(snap) {
+  const ul = $("timeline");
+  ul.replaceChildren();
+  if (!snap) return;
+  if (sectionError(ul, snap.upcoming)) return;
+  let events = snap.upcoming || [];
+  if (!status.live) events = events.filter((e) => e.kind !== "next_loop");
+  if (!events.length) { ul.append(h("li", { class: "empty" }, t("noUpcoming"))); return; }
+  for (const e of events) {
+    const at = new Date(e.at);
+    ul.append(h("li", {},
+      h("time", { class: "clock", datetime: e.at }, fmtWhen(at)),
+      h("span", { class: "cd" }, cd(e.at)),
+      h("span", { class: "label" }, h("span", { class: "dot k-" + e.kind }), h("span", {}, eventLabel(e)))));
+  }
+}
+
+function moraleClass(m) { return m == null ? "" : m >= 50 ? "hi" : m < 20 ? "vlo" : m < 30 ? "lo" : ""; }
+
+function renderFleets(snap) {
+  const box = $("fleets");
+  box.replaceChildren();
+  if (!snap) return;
+  if (sectionError(box, snap.fleets)) return;
+  for (const f of snap.fleets) {
+    let state;
+    if (!f.enabled) state = h("span", { class: "pill plain" }, t("unused"));
+    else if (f.at_base) state = h("span", { class: "pill ok" }, t("atBase"));
+    else state = h("span", { class: "pill exp" }, f.expedition_id ? t("onExp", { e: f.expedition_id }) : t("onExpNoId"));
+    const ret = h("div", { class: "ret num" });
+    if (f.enabled && !f.at_base && f.return_at) {
+      const [a, b] = t("returnsAt", { t: fmtWhen(new Date(f.return_at)), cd: "\u0000" }).split("\u0000");
+      ret.append(a, cd(f.return_at), b);
+    }
+    const ships = h("ul", { class: "ships" });
+    for (const s of f.ships || [])
+      ships.append(h("li", { class: "d-" + (s.damage || "NO") },
+        h("span", { class: "n", title: s.damage || "" }, s.name),
+        h("span", { class: "lv num" }, s.level != null ? `Lv${s.level}` : ""),
+        h("span", { class: "mo num " + moraleClass(s.morale) }, s.morale ?? "")));
+    if (!(f.ships || []).length) ships.append(h("li", { class: "empty" }, t("noShips")));
+    box.append(h("div", { class: "fleet" + (f.enabled ? "" : " stale") },
+      h("div", { class: "head" }, h("b", {}, t("fleet", { n: f.id })), state), ret, ships));
+  }
+}
+
+function renderScheduler(snap) {
+  const ul = $("rules");
+  ul.replaceChildren();
+  $("schedState").textContent = "";
+  if (!snap) return;
+  if (sectionError(ul, snap.scheduler)) return;
+  const s = snap.scheduler;
+  $("schedState").textContent = !s.enabled ? t("schedOff") : s.kca_active ? t("schedOn") : t("schedSleeping");
+  if (!s.rules.length) { ul.append(h("li", { class: "empty" }, t("noRules"))); return; }
+  for (const r of s.rules) {
+    const when = h("div", { class: "when num" });
+    if (r.at) {
+      const [a, b] = t(r.state === "sleeping" ? "wakeAt" : "at", { t: fmtWhen(new Date(r.at)), cd: "\u0000" }).split("\u0000");
+      when.append(a, cd(r.at), b);
+    } else if (r.run_threshold != null && r.state === "waiting") {
+      when.append(t("afterRuns", { n: r.run_threshold }));
+    }
+    const cls = { waiting: "", sleeping: "sleep", done: "plain" }[r.state];
+    ul.append(h("li", { class: r.state },
+      h("span", { class: "pill " + cls }, t("r_" + r.state)),
+      h("div", { class: "txt" }, ruleText(r.text) || `${r.action} ${r.module} (${r.condition})`, when)));
+  }
+}
+
+function renderStats(snap) {
+  const st = $("stats"), rs = $("resources"), dk = $("docks");
+  st.replaceChildren(); rs.replaceChildren(); dk.replaceChildren();
+  $("runFor").textContent = "";
+  if (!snap) return;
+  const kv = (box, label, value) => box.append(h("div", {}, h("dt", {}, label), h("dd", { class: "num" }, value ?? "—")));
+  if (!sectionError(st, snap.stats)) {
+    const s = snap.stats;
+    if (s.started_at && status.live) $("runFor").textContent = t("runFor", { d: fmtDur((Date.now() - new Date(s.started_at)) / 1000) });
+    for (const key of ["loop_count", "combat_sorties", "nodes_fought", "ships_rescued", "expeditions_sent",
+      "expeditions_received", "pvp_done", "repairs_done", "buckets_used", "resupplies_done",
+      "quests_turned_in", "recoveries_done"]) kv(st, t("s_" + key), s[key]);
+    for (const [key, v] of Object.entries(s.resources || {}))
+      kv(rs, t("r_" + key), v == null ? null : v.toLocaleString());
+  }
+  if (!sectionError(dk, snap.repair)) {
+    const r = snap.repair;
+    dk.append(h("span", { class: "pill " + (r.docks_available ? "ok" : "warn") },
+      t("dockFree", { a: r.docks_available, n: r.docks })));
+    for (const at of r.complete_at) {
+      const [a, b] = t("dockDone", { t: fmtWhen(new Date(at)), cd: "\u0000" }).split("\u0000");
+      dk.append(h("span", { class: "pill plain num" }, a, cd(at), b));
+    }
+  }
+}
+
+// ------------------------------------------------------------------ log
+const LOG_MAX = 3000;
+let lastSeq = 0;
+const logEl = $("log");
+
+// kcauto colours its log with SGR codes: 91 error, 92 success, 93 warning, 94 message, else debug
+function ansiLine(text) {
+  const frag = document.createDocumentFragment();
+  let cls = "dbg";
+  const re = /\x1b\[([0-9;?]*)([@-~])/g;
+  let last = 0, m;
+  const push = (s) => { if (s) frag.append(h("span", { class: cls }, s)); };
+  while ((m = re.exec(text))) {
+    push(text.slice(last, m.index));
+    last = re.lastIndex;
+    if (m[2] !== "m") continue;
+    for (const p of (m[1] || "0").split(";")) {
+      if (p === "0" || p === "") cls = "dbg";
+      else if (["91", "92", "93", "94"].includes(p)) cls = "c" + p;
+    }
+  }
+  push(text.slice(last).replace(/\x1b/g, ""));
+  return frag;
+}
+
+function addLog(entry) {
+  if (entry.seq <= lastSeq) return;
+  lastSeq = entry.seq;
+  const plain = entry.text.replace(/\x1b\[[0-9;?]*[@-~]/g, "");
+  const isDebug = entry.kind === "output" && !/\x1b\[(?:[0-9;]*;)?9[1-4]/.test(entry.text);
+  const line = h("span", { class: "ln" + (entry.kind === "system" ? " sys" : "") + (isDebug ? " isdbg" : "") });
+  line.dataset.plain = plain.toLowerCase();
+  line.append(h("span", { class: "t" }, entry.at ? entry.at.slice(11, 19) : ""));
+  line.append(entry.kind === "system" ? plain : ansiLine(entry.text));
+  applyFilter(line);
+  logEl.append(line);
+  while (logEl.childElementCount > LOG_MAX) logEl.firstElementChild.remove();
+}
+function applyFilter(line) {
+  const q = $("logFilter").value.trim().toLowerCase();
+  const hideDbg = !$("logDebug").checked;
+  line.hidden = (q && !line.dataset.plain.includes(q)) || (hideDbg && line.classList.contains("isdbg"));
+}
+function refilter() { for (const line of logEl.children) applyFilter(line); scrollLog(); }
+function scrollLog() { if ($("logFollow").checked) logEl.scrollTop = logEl.scrollHeight; }
+
+async function catchUpLog() {
+  try {
+    const { lines } = await api(`/api/log?after=${lastSeq}&limit=${LOG_MAX}`);
+    lines.forEach(addLog);
+    scrollLog();
+  } catch (e) { /* the status poll reports being offline */ }
+}
+
+// ------------------------------------------------------------------ websocket
+let wsRetry = 1000;
+function connectWs() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onopen = () => { wsRetry = 1000; };
+  ws.onmessage = (ev) => {
+    const e = JSON.parse(ev.data);
+    if (e.type === "hello") {
+      e.log.forEach(addLog); scrollLog();
+      if (status) { status.process = e.process; renderHeader(); }
+      catchUpLog();
+    } else if (e.type === "log") {
+      addLog(e); scrollLog();
+    } else if (e.type === "process") {
+      if (status) { status.process = e; render(); }
+      refresh();
+    } else if (e.type === "reset") {
+      catchUpLog();
+    }
+  };
+  ws.onclose = () => { setTimeout(connectWs, wsRetry); wsRetry = Math.min(wsRetry * 2, 15000); };
+}
+
+// ------------------------------------------------------------------ settings
+// The browser keeps the edits as ops ([[key, value], ...], in order) on top of the file on disk;
+// the server replays them on the CUI's ConfigStore for every preview and for the save, so its
+// rules (validation, forced settings) apply exactly as in the CUI.
+const C = {
+  data: null,        // last GET /api/config or save result (the file as on disk)
+  fields: {},        // key -> schema field
+  modules: [],
+  ops: [],
+  view: null,        // preview of data + ops
+  module: "general",
+  previewSeq: 0,
+  conflict: false,
+  loading: false,
+};
+const PRESET_KEYS = new Set(["combat.fleet_presets", "pvp.fleet_preset", "expedition.fleet_preset"]);
+
+let toastTimer = 0;
+function toast(text) {
+  const el = $("toast");
+  el.textContent = text; el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 4000);
+}
+
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const cfgErrors = () => (C.view ? C.view.issues.filter((i) => i.level === "error") : []);
+const cfgChanged = () => (C.view ? C.view.changed_keys : []);
+const cfgDirty = () => !!C.view && (C.view.changed_keys.length > 0 || C.view.is_new_file);
+
+async function loadConfig() {
+  C.loading = true;
+  try {
+    const d = await api(`/api/config?lang=${lang}`);
+    C.fields = Object.fromEntries(d.schema.fields.map((f) => [f.key, f]));
+    C.modules = d.schema.modules;
+    C.data = d; C.view = d; C.ops = []; C.conflict = false;
+    for (const n of d.forced || []) toast(t("forced_" + n));
+  } catch (e) {
+    toast(t("cfg_loadFail") + e.message);
+  } finally {
+    C.loading = false;
+  }
+  renderConfig();
+}
+
+// after a language switch: labels and messages again, keeping the edits
+async function relabelConfig() {
+  try {
+    const d = await api(`/api/config?lang=${lang}`);
+    C.fields = Object.fromEntries(d.schema.fields.map((f) => [f.key, f]));
+    if (d.version === C.data.version) { C.data = d; if (!C.ops.length) C.view = d; }
+  } catch (e) { /* keep the old labels */ }
+  if (C.ops.length) previewConfig(); else renderConfig();
+}
+
+function edit(key, value) {
+  C.ops.push([key, value]);
+  C.view = { ...C.view, values: { ...C.view.values, [key]: value } };  // shown until the preview answers
+  previewConfig();
+}
+
+async function previewConfig() {
+  const seq = ++C.previewSeq;
+  try {
+    const v = C.ops.length ? await api(`/api/config/preview?lang=${lang}`, "POST", { ops: C.ops }) : C.data;
+    if (seq !== C.previewSeq) return;
+    C.view = v;
+    for (const n of v.forced || []) if (C.ops.length) toast(t("forced_" + n));
+  } catch (e) {
+    if (seq === C.previewSeq) toast(t("failed") + e.message);
+  }
+  renderConfig();
+}
+
+async function saveConfig(apply) {
+  const errs = cfgErrors();
+  if (errs.length) { alert(t("cfg_hasErrors", { n: errs.length })); return; }
+  if (!cfgDirty() && !apply) { toast(t("cfg_nothing")); return; }
+  const running = status && status.process.state !== "stopped";
+  if (apply && !confirm(t(running ? "cfg_confirmRestart" : "cfg_confirmStart"))) return;
+  const body = { ops: C.ops, version: C.data.version, apply };
+  for (const b of document.querySelectorAll(".cfgbar button")) b.disabled = true;
+  try {
+    let res;
+    try {
+      res = await api(`/api/config?lang=${lang}`, "PUT", body);
+    } catch (e) {
+      const d = e.detail || {};
+      if (e.status === 409 && d.code === "confirm_danger") {
+        const keys = d.keys.map((k) => `${C.fields[k] ? C.fields[k].label : k} (${k})`).join("\n");
+        if (!confirm(t("cfg_confirmDanger", { keys }))) return;
+        res = await api(`/api/config?lang=${lang}`, "PUT", { ...body, confirm_danger: true });
+      } else throw e;
+    }
+    C.data = { ...res, schema: C.data.schema };
+    C.view = res; C.ops = [];
+    const f = C.data.path.split(/[\\/]/).pop();
+    if (res.apply_error) alert(t("cfg_applyFail") + (res.apply_error === "external"
+      ? t("cfg_external", { pid: status && status.snapshot ? status.snapshot.pid : "?" }) : res.apply_error));
+    toast(res.applied ? t("cfg_savedApplied", { f }) : res.saved ? t("cfg_saved", { f }) : t("cfg_nothing"));
+    if (status && res.process) status.process = res.process;
+    refresh();
+  } catch (e) {
+    const d = e.detail || {};
+    if (e.status === 409 && d.code === "conflict") C.conflict = true;
+    else if (e.status === 422 && d.code === "invalid") alert(t("cfg_hasErrors", { n: d.issues.length }));
+    else alert(t("failed") + e.message);
+  } finally {
+    renderConfig();
+  }
+}
+
+// ------------------------------------------------------------------ settings: value conversion
+const isIntText = (s) => /^-?\d+$/.test(s);
+function listFromText(field, text, like) {
+  const items = text.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+  const nums = (Array.isArray(like) ? like : []).filter((i) => /^\d+$/.test(String(i)));
+  // a number is an int (kcauto looks expeditions up by int: "2" would stop it), unless the
+  // numbers already in the list are strings
+  const asInt = nums.length ? nums.some((i) => typeof i === "number") : true;
+  return items.map((s) => (/^\d+$/.test(s) && asInt ? Number(s) : s));
+}
+function numberFromText(text) {
+  const s = text.trim();
+  return isIntText(s) ? Number(s) : s;  // a non-number is sent as is: the server reports the error
+}
+
+// ------------------------------------------------------------------ settings: controls
+function control(field, value) {
+  const k = field.key;
+  const id = "f-" + k;
+  switch (field.kind) {
+    case "bool": {
+      const cb = h("input", { type: "checkbox", id, "data-key": k });
+      cb.checked = value === true;
+      cb.onchange = () => edit(k, cb.checked);
+      return h("label", { class: "switch" }, cb, h("span", { class: "sub" }, value === true ? t("on") : t("off")));
+    }
+    case "enum": {
+      const sel = h("select", { id, "data-key": k });
+      const opts = [];
+      if (field.nullable) opts.push([null, PRESET_KEYS.has(k) ? t("cfg_disable") : t("cfg_null")]);
+      for (const c of field.choices) opts.push([c, c]);
+      if (!opts.some(([v]) => v === value)) opts.push([value, String(value)]);
+      opts.forEach(([v, label], i) => {
+        const o = h("option", { value: i }, label);
+        if (v === value) o.selected = true;
+        sel.append(o);
+      });
+      sel.onchange = () => edit(k, opts[Number(sel.value)][0]);
+      return sel;
+    }
+    case "preset": {
+      const disabled = field.nullable && value !== 0 ? null : 0;  // like the CUI: a 0 stays 0
+      const opts = [[disabled, t("cfg_disable")], ["auto", "auto"]];
+      for (let n = 1; n <= 15; n++) opts.push([n, String(n)]);
+      const sel = h("select", { id, "data-key": k });
+      let found = false;
+      opts.forEach(([v, label], i) => {
+        const o = h("option", { value: i }, label);
+        if (v === value || (i === 0 && (value === null || value === 0))) { o.selected = !found; found = true; }
+        sel.append(o);
+      });
+      if (!found) { opts.push([value, String(value)]); sel.append(h("option", { value: opts.length - 1, selected: "" }, String(value))); }
+      sel.onchange = () => edit(k, opts[Number(sel.value)][0]);
+      return sel;
+    }
+    case "int": {
+      const inp = h("input", { type: "number", step: 1, id, "data-key": k, min: field.min, max: field.max });
+      inp.value = value ?? "";
+      inp.onchange = () => edit(k, numberFromText(inp.value));
+      const range = field.min != null || field.max != null
+        ? h("span", { class: "sub" }, `${field.min ?? "…"} – ${field.max ?? "…"}`) : null;
+      return h("div", { class: "line" }, inp, range);
+    }
+    case "int_str": {
+      const inp = h("input", { type: "text", id, "data-key": k });
+      inp.value = value ?? "";
+      inp.onchange = () => edit(k, numberFromText(inp.value));
+      return inp;
+    }
+    case "str": {
+      const inp = h("input", { type: "text", id, "data-key": k, spellcheck: "false" });
+      inp.value = value ?? "";
+      inp.onchange = () => edit(k, inp.value.trim());
+      return inp;
+    }
+    case "recipe": {
+      const parts = Array.isArray(value) && value.length === 4 ? value : [0, 0, 0, 0];
+      const line = h("div", { class: "line recipe" });
+      const inputs = ["r_fuel", "r_ammo", "r_steel", "r_bauxite"].map((rk, i) => {
+        const inp = h("input", { type: "number", step: 1, min: field.min, max: field.max, title: t(rk), "data-key": k, "data-part": i });
+        inp.value = parts[i];
+        inp.onchange = () => edit(k, inputs.map((x) => numberFromText(x.value)));
+        line.append(h("label", { class: "sub" }, t(rk), " ", inp));
+        return inp;
+      });
+      return line;
+    }
+    case "list": {
+      const items = Array.isArray(value) ? value : [];
+      const ta = h("textarea", { id, "data-key": k, rows: Math.min(Math.max(items.length + 1, 2), 8), spellcheck: "false" });
+      ta.value = items.join("\n");
+      ta.onchange = () => edit(k, listFromText(field, ta.value, value));
+      return h("div", { class: "fctl" }, ta, h("span", { class: "sub" }, t("cfg_listHint")));
+    }
+    default: {  // object, or a kind this page does not know: JSON
+      const ta = h("textarea", { id, "data-key": k, rows: 4, spellcheck: "false" });
+      ta.value = JSON.stringify(value, null, 2);
+      ta.onchange = () => {
+        try { edit(k, JSON.parse(ta.value)); ta.classList.remove("bad"); }
+        catch (e) { ta.classList.add("bad"); toast(t("cfg_jsonErr") + e.message); }
+      };
+      return ta;
+    }
+  }
+}
+
+function fieldRow(field) {
+  const k = field.key;
+  const values = C.view.values;
+  const value = values[k];
+  const saved = C.data.values[k];
+  const changed = cfgChanged().includes(k);
+  const issues = C.view.issues.filter((i) => i.keys.includes(k));
+  const actions = h("div", { class: "line" });
+  if (changed && k in C.data.values) {
+    const b = h("button", { class: "mini" }, t("cfg_revert"));
+    b.onclick = () => edit(k, saved);
+    actions.append(b);
+  }
+  if (!eq(value, field.default)) {
+    const b = h("button", { class: "mini", title: JSON.stringify(field.default) }, t("cfg_default"));
+    b.onclick = () => edit(k, field.default);
+    actions.append(b);
+  }
+  return h("div", { class: "frow" + (changed ? " changed" : "") },
+    h("div", { class: "flabel" },
+      h("label", { for: "f-" + k }, field.label),
+      field.danger ? h("span", { class: "tag" }, t("cfg_danger")) : null,
+      h("code", { class: "fkey mono" }, k)),
+    h("div", { class: "fhelp" }, field.help),
+    h("div", { class: "fctl" + (issues.some((i) => i.level === "error") ? " has-error" : "") },
+      control(field, value),
+      issues.map((i) => h("div", { class: "issue " + i.level }, i.message)),
+      actions.childElementCount ? actions : null));
+}
+
+function moduleStats(name) {
+  const keys = name === "other"
+    ? C.view.unknown_keys
+    : Object.values(C.fields).filter((f) => f.module === name).map((f) => f.key);
+  const set = new Set(keys);
+  return {
+    errors: cfgErrors().filter((i) => i.keys.some((k) => set.has(k))).length,
+    changed: cfgChanged().filter((k) => set.has(k)).length,
+  };
+}
+
+function renderGroups(fields, showAdvanced) {
+  const out = [];
+  const byGroup = new Map();
+  for (const f of fields) {
+    if (!byGroup.has(f.group)) byGroup.set(f.group, []);
+    byGroup.get(f.group).push(f);
+  }
+  for (const [group, list] of byGroup) {
+    const basic = list.filter((f) => showAdvanced || !f.advanced);
+    const adv = showAdvanced ? [] : list.filter((f) => f.advanced);
+    const card = h("section", { class: "card fgroup" }, h("h3", {}, t("g_" + group) === "g_" + group ? group : t("g_" + group)));
+    basic.forEach((f) => card.append(fieldRow(f)));
+    if (adv.length) {
+      // keep it open when something in it needs attention
+      const open = adv.some((f) => cfgChanged().includes(f.key) || C.view.issues.some((i) => i.keys.includes(f.key)));
+      const det = h("details", { class: "adv", open: open ? "" : null }, h("summary", {}, t("cfg_advancedFold", { n: adv.length })));
+      adv.forEach((f) => det.append(fieldRow(f)));
+      card.append(det);
+    }
+    out.push(card);
+  }
+  return out;
+}
+
+// the bar and banners only: safe to redraw (every status poll) while an input is being edited
+function renderConfigBar() {
+  const dirty = cfgDirty();
+  $("tabBadge").textContent = dirty ? "●" : "";
+  const banners = $("cfgBanners");
+  banners.replaceChildren();
+  if ($("viewConfig").hidden || !C.view) return;
+  const p = status ? status.process : null;
+  const running = !!p && p.state !== "stopped";
+  const ext = !!(status && status.external);
+  const errs = cfgErrors();
+  $("cfgPath").textContent = C.data.path;
+  $("cfgDirty").textContent = errs.length ? t("cfg_errCount", { n: errs.length })
+    : dirty ? t("cfg_changes", { n: Math.max(cfgChanged().length, 1) }) : t("cfg_clean");
+  $("cfgDirty").className = "pill plain " + (errs.length ? "err" : dirty ? "warn" : "");
+  $("cfgRevert").disabled = !C.ops.length;
+  $("cfgReload").disabled = false;
+  $("cfgSave").disabled = !dirty || errs.length > 0 || C.conflict;
+  $("cfgApply").textContent = t(running ? "cfg_applyRestart" : "cfg_applyStart");
+  $("cfgApply").disabled = errs.length > 0 || C.conflict || ext || offline;
+
+  const banner = (cls, text, button) => banners.append(h("div", { class: "banner " + cls }, text, button));
+  if (C.conflict) {
+    const b = h("button", {}, t("cfg_reload"));
+    b.onclick = loadConfig;
+    banner("err", t("cfg_conflict"), b);
+  }
+  if (C.view.is_new_file) banner("info", t("cfg_newFile", { f: C.data.path }));
+  if (ext) banner("warn", t("cfg_external", { pid: status.snapshot.pid }));
+  else if (running) banner("info", t("cfg_hotReload"));
+}
+
+function renderConfig() {
+  renderConfigBar();
+  if ($("viewConfig").hidden) return;
+  const body = $("cfgBody"), nav = $("cfgNav");
+  // re-rendering replaces the inputs: remember which one had focus
+  const focused = document.activeElement;
+  const focusKey = focused && focused.dataset ? [focused.dataset.key, focused.dataset.part] : null;
+  body.replaceChildren(); nav.replaceChildren();
+  if (!C.view) { body.append(h("div", { class: "empty" }, C.loading ? "…" : t("cfg_loadFail"))); return; }
+
+  const navItems = C.modules.map((m) => m.name);
+  if (C.view.unknown_keys.length) navItems.push("other");
+  for (const name of navItems) {
+    const st = moduleStats(name);
+    const b = h("button", { class: name === C.module ? "on" : "" }, t("cm_" + name),
+      st.errors ? h("span", { class: "cnt err" }, st.errors) : st.changed ? h("span", { class: "cnt chg" }, st.changed) : null);
+    b.onclick = () => { C.module = name; $("cfgSearch").value = ""; setHash(); renderConfig(); window.scrollTo(0, 0); };
+    nav.append(b);
+  }
+
+  const q = $("cfgSearch").value.trim().toLowerCase();
+  const showAdv = $("cfgAdvanced").checked;
+  if (q) {
+    const hits = Object.values(C.fields).filter((f) =>
+      [f.key, f.label, f.help].some((s) => s.toLowerCase().includes(q)));
+    if (!hits.length) body.append(h("div", { class: "empty" }, t("cfg_noMatch")));
+    for (const m of C.modules) {
+      const list = hits.filter((f) => f.module === m.name);
+      if (!list.length) continue;
+      body.append(h("h3", { class: "subhead" }, t("cm_" + m.name)), ...renderGroups(list, true));
+    }
+  } else if (C.module === "other") {
+    const card = h("section", { class: "card fgroup" }, h("h3", {}, t("cfg_other")), h("div", { class: "sub" }, t("cfg_unknownHint")));
+    for (const k of C.view.unknown_keys)
+      card.append(h("div", { class: "frow" }, h("div", { class: "flabel" }, h("code", { class: "mono" }, k)),
+        h("div", { class: "fctl mono sub" }, JSON.stringify(C.view.values[k]))));
+    body.append(card);
+  } else {
+    body.append(...renderGroups(Object.values(C.fields).filter((f) => f.module === C.module), showAdv));
+  }
+
+  if (focusKey && focusKey[0]) {
+    const sel = `[data-key="${CSS.escape(focusKey[0])}"]` + (focusKey[1] != null ? `[data-part="${focusKey[1]}"]` : "");
+    const again = body.querySelector(sel);
+    if (again) again.focus();
+  }
+}
+
+// ------------------------------------------------------------------ views
+// #config or #config/<module>: the settings view (and module) survive a reload
+function setHash() {
+  const want = $("viewConfig").hidden ? "" : `#config/${C.module}`;
+  if (location.hash !== want) history.replaceState(null, "", want || location.pathname);
+}
+function showView(name) {
+  const cfg = name === "config";
+  $("viewMonitor").hidden = cfg;
+  $("viewConfig").hidden = !cfg;
+  $("banners").hidden = cfg;  // the monitor's banners; the settings view has its own
+  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.view === name);
+  setHash();
+  // pick up changes made elsewhere, unless there are edits here to keep
+  if (cfg && (!C.data || !C.ops.length)) loadConfig(); else renderConfig();
+}
+
+// ------------------------------------------------------------------ wiring
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showView(b.dataset.view);
+$("cfgSearch").oninput = renderConfig;
+$("cfgAdvanced").onchange = renderConfig;
+$("cfgRevert").onclick = () => { C.ops = []; C.view = C.data; renderConfig(); };
+$("cfgReload").onclick = () => { if (!C.ops.length || confirm(t("cfg_conflict"))) loadConfig(); };
+$("cfgSave").onclick = () => saveConfig(false);
+$("cfgApply").onclick = () => saveConfig(true);
+window.addEventListener("beforeunload", (ev) => { if (C.ops.length && cfgDirty()) { ev.preventDefault(); ev.returnValue = ""; } });
+$("btnStart").onclick = () => act("/api/start", { debug: $("debug").checked });
+$("btnStop").onclick = () => confirm(t("c_stop")) && act("/api/stop");
+$("btnRestart").onclick = () => confirm(t("c_restart")) && act("/api/restart");
+$("btnPause").onclick = () => act(status && status.process.state === "paused" ? "/api/resume" : "/api/pause");
+$("btnEnter").onclick = () => act("/api/enter");
+$("btnLang").onclick = () => {
+  lang = lang === "zh" ? "en" : "zh";
+  localStorage.setItem("kcauto_lang", lang);
+  applyStaticI18n(); render();
+  if (C.data) relabelConfig(); else renderConfig();
+};
+$("logFilter").oninput = refilter;
+$("logDebug").onchange = refilter;
+$("logFollow").onchange = scrollLog;
+$("logClear").onclick = () => logEl.replaceChildren();
+logEl.addEventListener("scroll", () => {
+  // scrolling up stops following; scrolling back to the bottom resumes it
+  const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 20;
+  if ($("logFollow").checked !== atBottom) $("logFollow").checked = atBottom;
+});
+
+function tick() {
+  for (const el of document.querySelectorAll(".countdown")) updateCountdown(el);
+  $("clock").textContent = fmtClockSec(new Date());
+  if (status && status.age != null && status.snapshot) {
+    status.age += 1;
+    $("snapAge").textContent = t("updatedAgo", { a: fmtAgo(status.age) });
+  }
+}
+
+// a ?token= in the URL has been turned into a cookie by the server: drop it from the address bar
+if (new URLSearchParams(location.search).has("token")) history.replaceState(null, "", location.pathname);
+
+applyStaticI18n();
+{
+  const m = /^#config(?:\/(\w+))?$/.exec(location.hash);
+  if (m && m[1]) C.module = m[1];
+  showView(m ? "config" : "monitor");
+}
+refresh();
+connectWs();
+setInterval(refresh, 3000);
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
