@@ -61,10 +61,19 @@ python -m PyInstaller -F --clean --icon "%icon_path%" %src_cui% -p ..\..\kcauto\
     --add-data "..\..\kcauto\cui\locales;cui\locales" ^
     --collect-all textual
 
+:: ---------------------------------------------------------
+:: 3. 編譯 Web UI 啟動器 (放在根目錄)
+:: ---------------------------------------------------------
+set "src_web=..\..\kcauto\kcauto_web.py"
+echo Building Launcher: kcauto_web...
+:: web\static (index.html) 依 web 套件的相對路徑讀取，所以放進打包內的 web 資料夾
+python -m PyInstaller -F --clean %src_web% -p ..\..\kcauto\ -p %python_site_package% --distpath %ROOT_PATH% --name "kcauto_web" ^
+    --add-data "..\..\kcauto\web\static;web\static"
+
 
 :: ---------------------------------------------------------
 
-:: 3. 清理臨時檔案
+:: 4. 清理臨時檔案
 
 :: ---------------------------------------------------------
 
@@ -77,6 +86,8 @@ rmdir /s /q ".\build"
 del .\__main__.spec
 
 del .\kcauto_cui.spec
+
+del .\kcauto_web.spec
 
 
 
@@ -95,6 +106,8 @@ echo Build Complete!
 echo Root Directory:
 
 echo  - kcauto_cui.exe    (Launcher/Console)
+
+echo  - kcauto_web.exe    (Web UI, http://127.0.0.1:8765/)
 
 echo ======================================================
 

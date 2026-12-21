@@ -961,7 +961,10 @@ class ExpeditionCore(CoreBase):
     @property
     def fleets_to_send(self) -> list[flt.Fleet]:
         fleets_to_send = []
+        under_repair = set(rep.repair.ships_under_repair)
         for fleet in self.fleets_at_base:
+            if any(ship.production_id in under_repair for ship in fleet.ships):
+                continue  # sent once the repair is over
             fleet_expeditions = cfg.config.expedition.expeditions_for_fleet(
                 fleet.fleet_id
             )

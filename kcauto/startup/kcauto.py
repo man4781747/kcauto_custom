@@ -135,6 +135,12 @@ class Kcauto(object):
                     )
                     return False
 
+            # repair damaged expedition ships before they leave; a fleet with a
+            # ship left in a dock stays at base until a later loop
+            rep.repair.repair_expedition_fleets(exp.expedition.fleets_to_send)
+            if not exp.expedition.fleets_to_send:
+                return False
+
             if res.resupply.exp_provisional_enabled != True:
                 self.run_resupply_logic()
 

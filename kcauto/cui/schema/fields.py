@@ -727,6 +727,48 @@ _FIELDS: tuple[Field, ...] = (
         "Number of repair docks kept free for emergency repairs.",
         min=0,
     ),
+    _bool(
+        "passive_repair.keep_one_dock_free",
+        True,
+        "Keep one dock free",
+        "When every dock is busy, use a bucket on the dock with the longest repair left so one dock stays free.",
+    ),
+    _int(
+        "passive_repair.keep_free_min_minutes",
+        30,
+        "Keep-free minimum (min)",
+        "Only use that bucket when the longest repair has more than this many minutes left.",
+        min=0,
+    ),
+    _bool(
+        "passive_repair.expedition_enabled",
+        True,
+        "Repair expedition ships",
+        "Repair damaged expedition ships before their fleet is sent; the fleet waits at base while they repair.",
+    ),
+    _int(
+        "passive_repair.expedition_threshold",
+        2,
+        "Expedition repair damage level",
+        "Expedition ships are repaired from this damage level (1-4).",
+        min=1,
+        max=4,
+    ),
+    _int(
+        "passive_repair.expedition_bucket_minutes",
+        30,
+        "Expedition bucket after (min)",
+        "An expedition ship whose repair takes longer than this gets a bucket; with no bucket to spare it is sent unrepaired.",
+        min=0,
+    ),
+    _int(
+        "passive_repair.sparkle_threshold",
+        3,
+        "Sparkle repair damage level",
+        "Sparkle ships are repaired from this damage level (1-4).",
+        min=1,
+        max=4,
+    ),
     # --------------------------- ship_rotation --------------------------- #
     _bool(
         "ship_rotation.enabled",
