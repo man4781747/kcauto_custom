@@ -13,6 +13,7 @@ import stats.stats_core as sts
 import util.kca as kca_u
 from combat.map_data import MapData
 from combat.node import MapNode, EmptyNode
+from combat.screen_shot import ScreenShot
 from config.macro import GIMMICK, GIMMICK_TEMPLATE
 from constants import DEFAULT, NEAR_EXACT
 from util.core_base import CoreBase
@@ -95,6 +96,13 @@ class CombatCore(CoreBase):
     GIMMICK_MAP_STAGE_REQUIRE = "map_stage_required"
     GIMMICK_MIN_RANK = "min_rank"
     GIMMICK_NODE_JSON = "node_json"
+    # After a battle: stop clicking through the result on any of these.
+    AFTER_RESULT_CHECKS = (
+        ("left", "nav|home_menu_sortie.png"),
+        ("lower_right", "combat|combat_flagship_dmg.png"),
+        ("lower", "combat|fcf_retreat_ship.png"),
+        ("kc", "combat|combat_retreat.png"),
+    )
 
     module_name = "combat"
     module_display_name = "Combat"
@@ -437,8 +445,11 @@ class CombatCore(CoreBase):
                 if self.current_node.boss_node or self.boss_api:
                     self._handle_boss_screen()
 
-                while not kca_u.kca.exists("lower_right_corner", "global|next.png"):
-                    if kca_u.kca.exists("kc", "global|combat_nb_fight.png"):
+                while True:
+                    shot = self._screen()
+                    if shot.exists("lower_right_corner", "global|next.png"):
+                        break
+                    if shot.exists("kc", "global|combat_nb_fight.png"):
                         Log.log_debug_1("Night battle prompt.")
 
                         self._resolve_night_battle_prompt()
@@ -461,13 +472,14 @@ class CombatCore(CoreBase):
                     fleet.visual_health_check(kca_u.kca.r["check_damage_combat"])
                     Log.log_msg(fleet)
                     Log.log_msg(fleet.detailed_fleet_status)
-                while not (
-                    self.port_reached
-                    or kca_u.kca.exists("left", "nav|home_menu_sortie.png")
-                    or kca_u.kca.exists("lower_right", "combat|combat_flagship_dmg.png")
-                    or kca_u.kca.exists("lower", "combat|fcf_retreat_ship.png")
-                    or kca_u.kca.exists("kc", "combat|combat_retreat.png")
-                ):
+                # One capture per round for the four checks; the checks after the
+                # loop use the same capture, so the screen that ended the loop
+                # is the one they see.
+                shot = None
+                while not self.port_reached:
+                    shot = self._screen()
+                    if any(shot.exists(*check) for check in self.AFTER_RESULT_CHECKS):
+                        break
                     kca_u.kca.r["combat_click"].click()
                     kca_u.kca.sleep(0.3, 0.5)  # 0.3-0.8 s between clicks, like a person
                     self._drain_node_apis(timeout=0.2)
@@ -477,10 +489,10 @@ class CombatCore(CoreBase):
                     # result screen already covers the port menu.
                     Log.log_debug_1("Port API received: back to port.")
                     conducting_sortie = False
-                elif kca_u.kca.exists("lower", "combat|fcf_retreat_ship.png"):
+                elif shot.exists("lower", "combat|fcf_retreat_ship.png"):
                     Log.log_error("FCF prompt is not supported yet. T^T")
                     # self._resolve_fcf_prompt()
-                elif kca_u.kca.exists("kc", "combat|combat_retreat.png"):
+                elif shot.exists("kc", "combat|combat_retreat.png"):
                     Log.log_debug_1("Continue sortie prompt.")
                     if self._resolve_continue_sortie_prompt():
                         Log.log_debug_1("Continue button pressed")
@@ -488,10 +500,10 @@ class CombatCore(CoreBase):
                     else:
                         kca_u.kca.wait("left", "nav|home_menu_sortie.png")
                         conducting_sortie = False
-                elif kca_u.kca.exists("lower_right", "combat|combat_flagship_dmg.png"):
+                elif shot.exists("lower_right", "combat|combat_flagship_dmg.png"):
                     Log.log_debug_1("Flagship heavily damaged.")
                     conducting_sortie = False
-                elif kca_u.kca.exists("left", "nav|home_menu_sortie.png"):
+                elif shot.exists("left", "nav|home_menu_sortie.png"):
                     Log.log_debug_1("Back to port.")
                     conducting_sortie = False
 
@@ -546,11 +558,16 @@ class CombatCore(CoreBase):
         at_home = ("left", "nav|home_menu_sortie.png")
         result_next = ("lower_right_corner", "global|next.png")
         kca = kca_u.kca
-        kca.poll_until(
-            lambda: kca.exists(*at_home) or kca.exists(*result_next),
-            self.PORT_SCREEN_TIMEOUT,
-        )
-        if not kca.exists(*at_home) and kca.exists(*result_next):
+        seen = {}
+
+        def settled():
+            shot = self._screen()
+            seen["home"] = shot.exists(*at_home)
+            seen["result"] = not seen["home"] and shot.exists(*result_next)
+            return seen["home"] or seen["result"]
+
+        kca.poll_until(settled, self.PORT_SCREEN_TIMEOUT)
+        if seen.get("result"):
             Log.log_msg("Expedition result shown at port; receiving it.")
             if kca.click_until(
                 kca.r["shipgirl"],
@@ -567,6 +584,10 @@ class CombatCore(CoreBase):
                 Log.log_warn("Expedition result screen did not close.")
         if kca.exists(*at_home):
             kca.receive_expedition()
+
+    def _screen(self):
+        """One capture of the game screen for several checks (see ScreenShot)."""
+        return ScreenShot()
 
     def _drain_node_apis(self, timeout):
         """Read the game APIs of a sortie; note when the port API came in."""
@@ -598,26 +619,28 @@ class CombatCore(CoreBase):
                 Log.log_debug_1("Port API received: the sortie is over.")
                 return self.NODE_TYPE_END
 
-            if kca_u.kca.exists("kc", "combat|compass.png"):
+            # one capture for every check of this round
+            shot = self._screen()
+            if shot.exists("kc", "combat|compass.png"):
                 Log.log_msg("Spinning compass.")
                 kca_u.kca.click_existing("kc", "combat|compass.png", cached=True)
                 kca_u.kca.r["top"].hover()
-            elif kca_u.kca.exists(
+            elif shot.exists(
                 "formation_line_ahead", "fleet|formation_line_ahead.png"
-            ) or kca_u.kca.exists(
+            ) or shot.exists(
                 "formation_combined_fleet_1", "fleet|formation_combined_fleet_1.png"
             ):
                 return self.NODE_TYPE_COMBAT
-            elif kca_u.kca.exists("lower_right_corner", "global|next.png"):
+            elif shot.exists("lower_right_corner", "global|next.png"):
                 return self.NODE_TYPE_COMBAT_FINISH
             elif self.current_node.selection_node:
                 return self.NODE_TYPE_SELECT
-            elif kca_u.kca.exists("lower_right_corner", "global|next_alt.png"):
+            elif shot.exists("lower_right_corner", "global|next_alt.png"):
                 # resource node end
                 return self.NODE_TYPE_END
-            elif kca_u.kca.exists("kc", "global|combat_nb_fight.png"):
+            elif shot.exists("kc", "global|combat_nb_fight.png"):
                 return self.NODE_TYPE_FORMATION_SKIP
-            elif kca_u.kca.exists("left", "nav|home_menu_sortie.png"):
+            elif shot.exists("left", "nav|home_menu_sortie.png"):
                 # back at home already
                 return self.NODE_TYPE_END
 
@@ -703,9 +726,9 @@ class CombatCore(CoreBase):
             Log.log_msg("Dismissing boss dialogue.")
             kca_u.kca.r["center"].click()
 
-    def _boss_screen_has_prompt(self):
-        kca = kca_u.kca
-        return kca.exists("lower_right_corner", "global|next.png") or kca.exists(
+    def _boss_screen_has_prompt(self, shot=None):
+        shot = shot or self._screen()
+        return shot.exists("lower_right_corner", "global|next.png") or shot.exists(
             "kc", "global|combat_nb_fight.png"
         )
 
@@ -723,11 +746,12 @@ class CombatCore(CoreBase):
         state = {"last": None, "still_since": None, "screen": None}
 
         def ready():
-            if self._boss_screen_has_prompt():
+            shot = self._screen()  # one capture for both prompts and the still check
+            if self._boss_screen_has_prompt(shot):
                 state["screen"] = self.BOSS_SCREEN_PROMPT
                 return True
             now = time.monotonic()
-            snap = kca.snapshot("kc")
+            snap = shot.gray
             last, state["last"] = state["last"], snap
             if (
                 last is not None
