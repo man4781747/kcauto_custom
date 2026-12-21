@@ -261,6 +261,38 @@ ZH_TW = {
             "裡的哪一組設定。清單從那個檔案讀取（沒有自己的副本時，讀 "
             "template/configs/ship_rotation_profiles.json）。",
         },
+        "sparkle.enabled": {
+            "label": "自動刷閃",
+            "help": "讓驅逐艦擔任第 1 艦隊旗艦出擊 1-1，直到士氣達到目標。出擊模組沒有要出擊時就會執行，每輪最多出擊一次。",
+        },
+        "sparkle.target_morale": {
+            "label": "目標士氣",
+            "help": "刷到士氣達到這個值為止（50 以上就算閃光）。",
+        },
+        "sparkle.min_level": {
+            "label": "最低等級",
+            "help": "只刷這個等級以上的驅逐艦。",
+        },
+        "sparkle.escort_below_level": {
+            "label": "低於此等級加陪刷艦",
+            "help": "目標艦低於這個等級時，會配陪刷艦一起出擊，陪刷艦裝防禦裝備。",
+        },
+        "sparkle.escort_level": {
+            "label": "陪刷艦等級",
+            "help": "挑來當陪刷艦的驅逐艦等級。",
+        },
+        "sparkle.escort_count": {
+            "label": "陪刷艦數量",
+            "help": "低等級目標艦出擊時帶幾艘陪刷艦。閒置的艦不夠時會少帶。",
+        },
+        "sparkle.attack_equipment": {
+            "label": "攻擊裝備",
+            "help": "目標艦的裝備型號 ID，好的排前面。留空：自動挑能裝的火力＋雷裝最高的裝備。",
+        },
+        "sparkle.defense_equipment": {
+            "label": "防禦裝備",
+            "help": "陪刷艦的裝備型號 ID，好的排前面。留空：自動挑能裝的裝甲＋迴避最高的裝備。",
+        },
         "event_reset.enabled": {
             "label": "啟用活動重置",
             "help": "是否啟用活動海域的難度重置。",
@@ -285,6 +317,7 @@ ZH_TW = {
         "Letters, digits and underscores only": "只能用英文字母、數字和底線",
         "Must be 1, 2 or 3": "必須是 1、2 或 3",
         "Must be 1-15 or auto": "必須是 1-15 或 auto",
+        "Must be an equipment model id": "必須是裝備型號 ID",
         "Node names: letters, digits and underscores only": "節點名稱只能用英文字母、數字和底線",
         "Node(s) {nodes} appear in both retreat and push-on lists": "節點 {nodes} "
         "同時出現在撤退和強制進擊清單裡",
