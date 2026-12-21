@@ -4,8 +4,10 @@ reaches ``sparkle.target_morale``.
 
 One step per kca_loop, so expeditions coming home are handled in between:
   - a ship sparkle put in fleet 1 (target or escort) leaves only after all its equipment is unloaded;
+  - a ship that left fleet 1 moderately damaged or worse is sent to repair
+    (repair.repair_ships_now, when the repair module has it);
   - otherwise fleet 1 is made up (target + escorts, with their equipment) when needed,
-    resupplied, and sails to 1-1 once.
+    resupplied, and sails to 1-1 once, fighting the night battle at every node.
 The choices are made by sparkle.planner; this module only reads the game and drives it.
 """
 
@@ -25,6 +27,7 @@ import ships.equipment_core as equ
 import ships.ships_core as shp
 from constants import COMBAT_CONFIG
 from fleet.fleet import Fleet
+from kca_enums.damage_states import DamageStateEnum
 from kca_enums.fleet import FleetEnum
 from kca_enums.fleet_modes import FleetModeEnum
 from kca_enums.kcsapi_paths import KCSAPIEnum
@@ -36,6 +39,8 @@ from util.logger import Log
 FLEET_ID = 1
 SPARKLE_MAP = "1-1"
 IDLE_WAIT = timedelta(minutes=15)
+# A sparkle ship leaving fleet 1 this damaged or worse is sent to repair.
+REPAIR_DAMAGE = DamageStateEnum.MODERATE
 
 
 class SparkleCore(object):
@@ -44,6 +49,8 @@ class SparkleCore(object):
         # production ids of the ships sparkle put in fleet 1 (target and escorts);
         # each one has all its equipment unloaded before it leaves fleet 1
         self.member_ids = set()
+        # production ids of the sparkle ships that left fleet 1 damaged, to repair next step
+        self.repair_ids = set()
         self.sorties = 0
 
     # ───────────── entry point ─────────────
@@ -58,6 +65,8 @@ class SparkleCore(object):
             return False
         if com.combat.enabled and com.combat.time_to_sortie:
             return False  # the combat module goes first; it may need fleet 1
+        if self._repair_damaged():
+            return True
 
         conf = cfg.config.sparkle
         fleet = self._fleet()
@@ -244,6 +253,9 @@ class SparkleCore(object):
             if ship.production_id in self.member_ids
             and ship.production_id not in staying_ids
         ]
+        self.repair_ids.update(
+            ship.production_id for ship in leaving if self._needs_repair(ship)
+        )
         loaded = [ship for ship in leaving if ship.has_equipment()]
         if not loaded:
             self.member_ids -= {ship.production_id for ship in leaving}
@@ -280,6 +292,46 @@ class SparkleCore(object):
             Log.log_warn("Sparkle: fleet 1 equipment differs from the plan; sailing anyway.")
         return True
 
+    # ───────────── repair ─────────────
+
+    @staticmethod
+    def _needs_repair(ship) -> bool:
+        damage = ship.damage
+        if damage is None or damage in (DamageStateEnum.RETREATED, DamageStateEnum.REPAIRING):
+            return False
+        return damage >= REPAIR_DAMAGE
+
+    def _repair_damaged(self) -> bool:
+        """
+        Repair the damaged sparkle ships that left fleet 1, through the repair module.
+        Ships still in fleet 1 wait until they are unloaded and leave. True when the game was touched.
+        """
+        fleet_ids = {ship.production_id for ship in self._fleet().ships}
+        ships = [
+            ship
+            for pid in self.repair_ids - fleet_ids
+            if (ship := shp.ships.get_ship_from_production_id(pid)) is not None
+            and self._needs_repair(ship)
+        ]
+        self.repair_ids &= fleet_ids  # the others are handled now or no longer damaged
+        if not ships:
+            return False
+        repair_now = getattr(rep.repair, "repair_ships_now", None)
+        if repair_now is None:
+            return False  # no such repair module yet: passive repair takes care of them
+        Log.log_msg("Sparkle: repairing " + ", ".join(ship.name for ship in ships) + ".")
+        result = repair_now(ships)
+        for ship in ships:
+            state = result.get(ship.production_id)
+            if state is True:
+                Log.log_msg(f"Sparkle: {ship.name} repaired with a bucket.")
+            elif state is None:
+                Log.log_msg(f"Sparkle: no free dock for {ship.name}; passive repair will handle it.")
+            else:
+                Log.log_msg(f"Sparkle: {ship.name} in a dock until {state}.")
+        nav.navigate.to("home")
+        return True
+
     # ───────────── resupply and sortie ─────────────
 
     def _resupply(self):
@@ -307,6 +359,10 @@ class SparkleCore(object):
             combat_cfg.fleet_mode = FleetModeEnum.STANDARD.value
             com.combat.enabled = True
             com.combat.load_map_data(combat_cfg.sortie_map)
+            # night battle at every node (boss included), as the user asked
+            combat_cfg.node_night_battles = [
+                f"{name}:True" for name in com.combat.map_data.nodes
+            ]
             com.combat.goto()
             return bool(com.combat.conduct_sortie())
         finally:
