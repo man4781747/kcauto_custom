@@ -1,0 +1,30 @@
+{
+  "name": "poi-plugin-interaction",
+  "version": "1.0.5-kcauto.1",
+  "description": "Screenshot and input service for KanColle (kcauto fork: human-like pointer paths)",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/XVs32/poi-plugin-interaction.git"
+  },
+  "bugs": {
+    "url": "https://github.com/XVs32/poi-plugin-interaction/issues"
+  },
+  "keywords": [
+    "poi-plugin"
+  ],
+  "license": "Apache-2.0",
+  "author": {
+    "name": "pmsleepcheck",
+    "url": "https://github.com/pmsleepcheck"
+  },
+  "poiPlugin": {
+    "name": "KanColle Interaction",
+    "description": "Capture screenshots and send clicks, hovers, scrolls and drags to the game",
+    "icon": "fa/mouse-pointer",
+    "priority": 99
+  }
+}
