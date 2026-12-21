@@ -2,6 +2,7 @@ const http = require('http')
 const crypto = require('crypto')
 const { URL } = require('url')
 const viewerHtml = require('./viewer')
+const logHtml = require('./logview')
 const { acceptUpgrade, rejectUpgrade, isUpgradeRequest } = require('./ws')
 const { ActivityHub, hookInteraction, unhookInteraction } = require('./activity')
 
@@ -116,12 +117,13 @@ class RemoteViewServer {
             return
         }
 
-        if (req.method === 'GET' && url.pathname === '/') {
+        if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/log')) {
+            const page = url.pathname === '/log' ? logHtml : viewerHtml
             res.writeHead(200, {
                 'Content-Type': 'text/html; charset=utf-8',
                 'Cache-Control': 'no-store'
             })
-            res.end(viewerHtml({ width: GAME_WIDTH, height: GAME_HEIGHT }))
+            res.end(page({ width: GAME_WIDTH, height: GAME_HEIGHT }))
             return
         }
         if (req.method === 'GET' && url.pathname === '/stream') {
