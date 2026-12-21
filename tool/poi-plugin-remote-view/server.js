@@ -2,12 +2,17 @@ const http = require('http')
 const crypto = require('crypto')
 const { URL } = require('url')
 const viewerHtml = require('./viewer')
+const { acceptUpgrade, rejectUpgrade, isUpgradeRequest } = require('./ws')
+const { ActivityHub, hookInteraction, unhookInteraction } = require('./activity')
 
 const GAME_WIDTH = 1200
 const GAME_HEIGHT = 720
 const BOUNDARY = 'kcframe'
 const MAX_STREAM_CLIENTS = 4
 const MAX_BODY_BYTES = 4096
+const MAX_ACTIVITY_BYTES = 32 * 1024
+const MAX_WS_CLIENTS = 8
+const HOOK_RETRY_MS = 2000
 const BUTTONS = ['left', 'middle', 'right']
 
 /**
@@ -31,6 +36,9 @@ class RemoteViewServer {
         // Input events run one after another so down/move/up keep their order.
         this.inputChain = Promise.resolve()
         this.pressedButton = null
+        this.activity = new ActivityHub()
+        this.hookTimer = null
+        this.hooked = false
     }
 
     // -- lifecycle ---------------------------------------------------------
@@ -45,6 +53,7 @@ class RemoteViewServer {
         this.server = server
         this.status = `starting on ${host}:${port}`
 
+        server.on('upgrade', (req, socket) => this._upgrade(req, socket))
         server.on('error', error => {
             console.error(`[Remote View] server error: ${error.message}`)
             if (this.server === server) this.status = `error: ${error.code || error.message}`
@@ -53,6 +62,11 @@ class RemoteViewServer {
             if (this.server === server) this.status = `listening on ${host}:${server.address().port}`
             console.log(`[Remote View] listening on ${host}:${server.address().port}`)
         })
+
+        // poi-plugin-interaction may load after this plugin or restart its server.
+        const hook = () => { this.hooked = hookInteraction(this.activity) }
+        hook()
+        this.hookTimer = setInterval(hook, HOOK_RETRY_MS)
     }
 
     stop() {
@@ -60,6 +74,11 @@ class RemoteViewServer {
         this.captureTimer = null
         for (const res of this.streamClients) res.destroy()
         this.streamClients.clear()
+        clearInterval(this.hookTimer)
+        this.hookTimer = null
+        unhookInteraction(this.activity)
+        this.hooked = false
+        this.activity.closeAll()
         if (this.server) {
             const server = this.server
             this.server = null
@@ -81,6 +100,9 @@ class RemoteViewServer {
             status: this.status,
             viewers: this.streamClients.size,
             frames: this.frameCount,
+            activityClients: this.activity.clients.size,
+            interactionHooked: this.hooked,
+            kcautoSeenAt: this.activity.lastKcauto || null,
             lastError: this.lastError
         }
     }
@@ -123,11 +145,37 @@ class RemoteViewServer {
         if (req.method === 'POST' && url.pathname === '/api/input') {
             const body = await this._readJson(req)
             const events = Array.isArray(body) ? body : [body]
+            this.activity.viewerInput(events)
             await this._queueInput(events)
             this._sendJson(res, 200, { ok: true })
             return
         }
+        if (req.method === 'POST' && url.pathname === '/api/activity') {
+            const body = await this._readJson(req, MAX_ACTIVITY_BYTES)
+            this._sendJson(res, 200, { ok: true, kept: this.activity.kcautoReport(body) })
+            return
+        }
         this._sendJson(res, 404, { error: 'not found' })
+    }
+
+    // WebSocket /ws?token=...: activity feed for the viewer (server push only).
+    _upgrade(req, socket) {
+        socket.on('error', () => {})
+        const url = new URL(req.url, 'http://localhost')
+        if (url.pathname !== '/ws' || !isUpgradeRequest(req)) {
+            rejectUpgrade(socket, 404, 'Not Found')
+            return
+        }
+        if (!this._authorized(req, url)) {
+            rejectUpgrade(socket, 401, 'Unauthorized')
+            return
+        }
+        if (this.activity.clients.size >= MAX_WS_CLIENTS) {
+            rejectUpgrade(socket, 503, 'Service Unavailable')
+            return
+        }
+        const client = acceptUpgrade(req, socket, c => this.activity.remove(c))
+        if (client) this.activity.add(client)
     }
 
     _authorized(req, url) {
@@ -319,13 +367,13 @@ class RemoteViewServer {
     }
 
     // -- http helpers ------------------------------------------------------
-    _readJson(req) {
+    _readJson(req, limit = MAX_BODY_BYTES) {
         return new Promise((resolve, reject) => {
             let size = 0
             const chunks = []
             req.on('data', chunk => {
                 size += chunk.length
-                if (size > MAX_BODY_BYTES) {
+                if (size > limit) {
                     reject(new Error('request body too large'))
                     req.destroy()
                     return

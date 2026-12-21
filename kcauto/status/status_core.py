@@ -14,6 +14,7 @@ import os
 from datetime import datetime, timedelta
 
 from util.json_data import JsonData
+from util.activity_reporter import report_module
 from util.logger import Log
 from version import __version__
 
@@ -73,6 +74,7 @@ class StatusCore(object):
     def set_phase(self, phase, write=True):
         if phase != self.phase:
             self.phase = phase
+            report_module(phase)
             self.phase_since = datetime.now()
         if write:
             self.write()
