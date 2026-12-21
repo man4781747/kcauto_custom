@@ -487,6 +487,17 @@ class CoordinateSystem(object):
         )
 
         self._create_or_shift_region("equipment_sort_all", x + 783, y + 646, 50, 12)
+        # entries of the equipment list's sort menu, by the game's filter key
+        # (0 = all equippable ... 14, 15 = by level, 16 = [全装備]); they are
+        # 28.5 px apart and 16 sits where equipment_sort_all is
+        for key in range(17):
+            self._create_or_shift_region(
+                f"equipment_filter_{key}",
+                x + 783,
+                y + 646 - round((16 - key) * 28.5),
+                50,
+                12,
+            )
 
     def _create_or_shift_region(self, key, x, y, w, h):
         """Helper method for generating or shifting an existing Region's x

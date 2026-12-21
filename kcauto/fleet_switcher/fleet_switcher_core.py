@@ -909,8 +909,14 @@ class FleetSwitcherCore(object):
             click_ship_in_equipment_page(ship_position)
 
         if load_random:
-            # unload a ship to update equipment list
-            kca_u.kca.click("1_slot_equipment")
+            # unload a ship to update equipment list; the game keeps the
+            # last list filter, which may list fewer than 10 items
+            self._open_slot_equipment_list(0)
+            if not kca_u.kca.exists(
+                "upper_right", "shipswitcher|equipment_sort_all.png"
+            ):
+                self._select_equipment_filter(equ.equipment.FILTER_ALL)
+            ssw.ship_switcher.reset_page()
 
             ssw.ship_switcher.select_replacement_row(
                 row_idx=randrange(10), mode=ssw.ship_switcher.EQUIPMENT_MODE
@@ -1012,7 +1018,8 @@ class FleetSwitcherCore(object):
 
             click_ship_in_equipment_page(i)
 
-            first_load = True
+            # filter the game's list is showing; unknown until picked here
+            current_filter = None
             ssw.ship_switcher.reset_page()
 
             available_equipment_list = fleet.ships[i].available_equipments
@@ -1026,60 +1033,16 @@ class FleetSwitcherCore(object):
                 )
 
             for slot in range(fleet.ships[i].equipment_count):
-                # the equipment list is open once its sort arrow shows; a
-                # click that opened nothing is repeated once
-                kca_u.kca.click_and_wait(
-                    str(slot + 1) + "_slot_equipment",
-                    expect=("upper_right", "shipswitcher|equipment_sort_arrow.png"),
-                    timeout=8,
-                    retries=1,
-                )
-
-                if first_load:
-                    # the sort menu has no asset of its own: wait for its
-                    # "all" entry to be drawn before clicking it
-                    before = kca_u.kca.snapshot("equipment_sort_all")
-                    kca_u.kca.click_existing(
-                        "upper_right", "shipswitcher|equipment_sort_arrow.png"
-                    )
-                    kca_u.kca.wait_region_change(
-                        "equipment_sort_all", before, timeout=3, raise_on_fail=False
-                    )
-                    kca_u.kca.click("equipment_sort_all")
-                    first_load = False
-
-                    kca_u.kca.wait("upper_right", "shipswitcher|equipment_sort_all.png")
-
                 planned_equipment = self.equipment_plan.equipment_for(
                     EquipmentSlotRef(
                         fleet.ships[i].production_id, EquipmentSlot.from_index(slot)
                     )
                 )
-                row_idx = self._find_equipment_row(
-                    equ.equipment.equipment_pool[equ.equipment.FREE],
-                    planned_equipment.production_id,
+                current_filter = self._load_slot_equipment(
+                    fleet.ships[i], slot, planned_equipment, current_filter
                 )
-
-                if row_idx == -1:
-                    Log.log_error(
-                        f"Cannot find planned equipment {planned_equipment.name} "
-                        f"with production id:{planned_equipment.production_id}, "
-                        f"did you scrapped it?"
-                    )
+                if current_filter is None:
                     return False
-
-                Log.log_msg(
-                    f"Selecting {planned_equipment.name} {planned_equipment.stars} ★"
-                    f" {Equipment.format_proficiency(planned_equipment.ace)} "
-                )
-                ssw.ship_switcher.select_replacement_row(
-                    row_idx=row_idx, mode=ssw.ship_switcher.EQUIPMENT_MODE
-                )
-                kca_u.kca.click_existing(
-                    "lower_right", "shipswitcher|shiplist_shipswitch_button.png"
-                )
-                kca_u.kca.wait("lower", "shipswitcher|equipment_panel.png")
-                api.api.update_from_api({KCSAPIEnum.FREE_EQUIPMENT}, process_all=True)
 
             if (
                 fleet.ships[i].slot_ex is not None
@@ -1136,6 +1099,202 @@ class FleetSwitcherCore(object):
                 api.api.update_from_api({KCSAPIEnum.FREE_EQUIPMENT}, process_all=True)
 
         return True
+
+
+    # ───────────── equipment list of a normal slot ─────────────
+
+    def _open_slot_equipment_list(self, slot):
+        # the equipment list is open once its sort arrow shows; a click that
+        # opened nothing is repeated once
+        kca_u.kca.click_and_wait(
+            str(slot + 1) + "_slot_equipment",
+            expect=("upper_right", "shipswitcher|equipment_sort_arrow.png"),
+            timeout=8,
+            retries=1,
+        )
+
+    def _select_equipment_filter(self, key) -> bool:
+        """Pick entry key of the open list's sort menu.
+
+        The menu has no asset of its own, so it is watched through an entry
+        far from the clicked one (the clicked entry glows and pops out its
+        detail list while hovered). The game shows page 1 after a pick.
+
+        Returns:
+            bool: True once the menu closed on the pick (for [全装備] also
+                its header showed); False if the menu did not open or close.
+        """
+        kca = kca_u.kca
+        probe = f"equipment_filter_{key - 6 if key >= 8 else key + 6}"
+
+        before = kca.snapshot(probe)
+        kca.click_existing("upper_right", "shipswitcher|equipment_sort_arrow.png")
+        if not kca.wait_region_change(probe, before, timeout=3, raise_on_fail=False):
+            Log.log_warn("The equipment sort menu did not open.")
+            return False
+
+        opened = kca.snapshot(probe)
+        kca.click(f"equipment_filter_{key}")
+        closed = kca.wait_region_change(probe, opened, timeout=3, raise_on_fail=False)
+        kca.r["top"].hover()
+        if not closed:
+            Log.log_warn(f"The equipment sort menu did not close on entry {key}.")
+            return False
+
+        if key == equ.equipment.FILTER_ALL:
+            return bool(
+                kca.exists("upper_right", "shipswitcher|equipment_sort_all.png")
+            )
+        return True
+
+    def _select_filtered_equipment_row(self, row_idx, list_length) -> bool:
+        """select_replacement_row's EQUIPMENT_MODE for a filtered list, whose
+        page count is its own. False if the row opened no change button."""
+        switcher = ssw.ship_switcher
+        target_page = row_idx // 10 + 1
+        page_count = (list_length - 1) // 10 + 1
+
+        kca_u.kca.sleep(0.5)
+        nav.navigate_list.to_page(
+            page_count,
+            switcher.current_page,
+            target_page,
+            nav.navigate_list.OP_MODE_EQUIPMENT,
+        )
+        switcher.current_page = target_page
+
+        # click_and_wait gives the index of the expect that held (0 here)
+        return (
+            kca_u.kca.click_and_wait(
+                Region(590, 195 + 5 + (row_idx % 10 * 45), 435, 34),
+                expect=("lower_right", "shipswitcher|shiplist_shipswitch_button.png"),
+                timeout=5,
+                retries=1,
+                raise_on_fail=False,
+            )
+            is not False
+        )
+
+    def _change_to_selected_equipment(self, planned_equipment: Equipment):
+        """Press the change button for the selected row.
+
+        Returns:
+            bool | None: whether planned_equipment left the free equipment
+                list, None when the list did not come back from the API.
+        """
+        kca_u.kca.click_existing(
+            "lower_right", "shipswitcher|shiplist_shipswitch_button.png"
+        )
+        kca_u.kca.wait("lower", "shipswitcher|equipment_panel.png")
+        received = api.api.update_from_api(
+            {KCSAPIEnum.FREE_EQUIPMENT}, process_all=True
+        )
+        if KCSAPIEnum.FREE_EQUIPMENT.name not in (received or {}):
+            return None
+        return all(
+            equipment.production_id != planned_equipment.production_id
+            for equipment in equ.equipment.equipment_pool[equ.equipment.FREE]
+        )
+
+    def _load_slot_equipment(
+        self, ship: Ship, slot, planned_equipment: Equipment, current_filter
+    ):
+        """Equip planned_equipment in normal slot (from 0) of ship, whose
+        equipment page is open. The list is first narrowed to the equipment's
+        filter category; when that cannot be predicted or does not work, the
+        [全装備] list is used as before.
+
+        Args:
+            current_filter: filter key the game's list shows, None if unknown.
+
+        Returns:
+            int | None: filter key left on the list, None when the equipment
+                is not in the free list.
+        """
+        self._open_slot_equipment_list(slot)
+        list_open = True
+
+        filtered = equ.equipment.get_filtered_equipment_list(ship, planned_equipment)
+        if filtered is not None:
+            category, equipment_list = filtered
+            row_idx = self._find_equipment_row(
+                equipment_list, planned_equipment.production_id
+            )
+            if row_idx == -1:
+                Log.log_warn(
+                    f"{planned_equipment.name} is not in its filtered list; "
+                    "using all equipment"
+                )
+            elif current_filter == category or self._select_equipment_filter(
+                category
+            ):
+                if current_filter != category:
+                    ssw.ship_switcher.reset_page()
+                current_filter = category
+                Log.log_msg(
+                    f"Selecting {planned_equipment.name} {planned_equipment.stars} ★"
+                    f" {Equipment.format_proficiency(planned_equipment.ace)} "
+                    f"(filter {category}, page {row_idx // 10 + 1} "
+                    f"position {row_idx % 10 + 1})"
+                )
+                if self._select_filtered_equipment_row(row_idx, len(equipment_list)):
+                    changed = self._change_to_selected_equipment(planned_equipment)
+                    if changed is not False:
+                        if changed is None:
+                            Log.log_warn(
+                                "Free equipment list not received; cannot check "
+                                f"that {planned_equipment.name} was equipped"
+                            )
+                        return current_filter
+                    # a wrong item was equipped: the slot is changed again
+                    # below from the full list, which now holds it
+                    list_open = False
+                Log.log_warn(
+                    f"Filtered selection of {planned_equipment.name} failed; "
+                    "retrying with all equipment"
+                )
+            else:
+                # the menu may still be open: the arrow below toggles it
+                current_filter = None
+
+        if not list_open:
+            self._open_slot_equipment_list(slot)
+
+        if current_filter != equ.equipment.FILTER_ALL:
+            if not self._select_equipment_filter(equ.equipment.FILTER_ALL):
+                # menu left open, or closed without the pick: try once more
+                if not kca_u.kca.exists(
+                    "upper_right", "shipswitcher|equipment_sort_all.png"
+                ):
+                    self._select_equipment_filter(equ.equipment.FILTER_ALL)
+            kca_u.kca.wait("upper_right", "shipswitcher|equipment_sort_all.png")
+            ssw.ship_switcher.reset_page()
+            current_filter = equ.equipment.FILTER_ALL
+
+        row_idx = self._find_equipment_row(
+            equ.equipment.equipment_pool[equ.equipment.FREE],
+            planned_equipment.production_id,
+        )
+        if row_idx == -1:
+            Log.log_error(
+                f"Cannot find planned equipment {planned_equipment.name} "
+                f"with production id:{planned_equipment.production_id}, "
+                f"did you scrapped it?"
+            )
+            return None
+
+        Log.log_msg(
+            f"Selecting {planned_equipment.name} {planned_equipment.stars} ★"
+            f" {Equipment.format_proficiency(planned_equipment.ace)} "
+        )
+        ssw.ship_switcher.select_replacement_row(
+            row_idx=row_idx, mode=ssw.ship_switcher.EQUIPMENT_MODE
+        )
+        if self._change_to_selected_equipment(planned_equipment) is False:
+            Log.log_warn(
+                f"{planned_equipment.name} is still in the free equipment list"
+            )
+        return current_filter
 
 
 def click_ship_in_equipment_page(ship_position):
