@@ -1,5 +1,6 @@
 const React = require('react')
 const InteractionServer = require('./interaction-server')
+const { CursorOverlay, isOverlayEnabled, CONFIG_KEY: OVERLAY_CONFIG_KEY, ENV_KEY: OVERLAY_ENV_KEY } = require('./cursor-overlay')
 
 const DEFAULT_PORT = 38591
 const CONFIG_KEY = 'plugin.interaction.port'
@@ -13,9 +14,25 @@ const getPort = () => {
         return window.config.get(CONFIG_KEY, legacy)
 }
 
+// kcauto fork: attach (or detach) the virtual cursor overlay. When it is
+// disabled no overlay DOM is ever created.
+const applyOverlay = server => {
+    if (isOverlayEnabled(window.config)) {
+        if (!server.overlay) {
+            server.setOverlay(new CursorOverlay({ win: window, getScale: () => server._getScale() }))
+        }
+    } else {
+        server.setOverlay(null)
+    }
+}
+
 const startServer = () => {
-    if (window[GLOBAL_KEY]) window[GLOBAL_KEY].stop()
+    if (window[GLOBAL_KEY]) {
+        window[GLOBAL_KEY].setOverlay(null)
+        window[GLOBAL_KEY].stop()
+    }
         const server = new InteractionServer(getPort())
+        applyOverlay(server)
         server.start()
         window[GLOBAL_KEY] = server
         return server
@@ -23,6 +40,7 @@ const startServer = () => {
 
 const stopServer = () => {
     if (window[GLOBAL_KEY]) {
+        window[GLOBAL_KEY].setOverlay(null)
         window[GLOBAL_KEY].stop()
         window[GLOBAL_KEY] = null
     }
@@ -54,7 +72,8 @@ class InteractionPlugin extends React.Component {
         super(props)
         this.state = {
             port: getPort(),
-            status: getServer().getStatus()
+            status: getServer().getStatus(),
+            overlay: isOverlayEnabled(window.config)
         }
     }
 
@@ -80,8 +99,16 @@ class InteractionPlugin extends React.Component {
         }
     }
 
+    handleOverlayChange = event => {
+        if (window.config) window.config.set(OVERLAY_CONFIG_KEY, event.target.checked)
+        applyOverlay(getServer())
+        this.setState({ overlay: isOverlayEnabled(window.config) })
+    }
+
     render() {
-        const { port, status } = this.state
+        const { port, status, overlay } = this.state
+        const envForced = typeof process !== 'undefined' && process.env &&
+            process.env[OVERLAY_ENV_KEY] !== undefined && process.env[OVERLAY_ENV_KEY] !== ''
         return React.createElement(
             'div',
             { style: { padding: '15px', fontFamily: 'sans-serif' } },
@@ -109,7 +136,26 @@ class InteractionPlugin extends React.Component {
                                        'p',
                                        { style: { fontSize: '11px', color: '#999', margin: '8px 0 0 0' } },
                                        `Changes are applied immediately. Default: ${DEFAULT_PORT}.`
-                                   )
+                                   ),
+            React.createElement('hr', { style: { border: 0, borderTop: '1px solid #ccc', margin: '15px 0' } }),
+            React.createElement(
+                'label',
+                { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' } },
+                React.createElement('input', {
+                    type: 'checkbox',
+                    checked: overlay,
+                    disabled: envForced,
+                    onChange: this.handleOverlayChange
+                }),
+                'Show kcauto virtual cursor overlay'
+            ),
+            React.createElement(
+                'p',
+                { style: { fontSize: '11px', color: '#999', margin: '8px 0 0 0' } },
+                envForced
+                    ? `Set by environment variable ${OVERLAY_ENV_KEY}.`
+                    : 'Drawn in poi\'s window above the game; never appears in screenshots.'
+            )
         )
     }
 }

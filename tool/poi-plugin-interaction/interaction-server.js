@@ -20,6 +20,9 @@ class InteractionServer {
         // first pointer command, then every move starts from here.
         this.pointer = null
         this._inputChain = Promise.resolve()
+        // Optional CursorOverlay mirroring every pointer event (see
+        // cursor-overlay.js); drawn in poi's window, never in the game page.
+        this.overlay = null
         // Overridable for offline tests.
         this._random = Math.random
         this._sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -259,12 +262,21 @@ class InteractionServer {
         return run
     }
 
+    setOverlay(overlay) {
+        if (this.overlay && this.overlay !== overlay) this.overlay.destroy()
+
+        this.overlay = overlay || null
+    }
+
     _send(webContents, event) {
         webContents.sendInputEvent(event)
 
         if (event.type === 'mouseMove' || event.type === 'mouseDown' ||
             event.type === 'mouseUp' || event.type === 'mouseWheel') {
             this.pointer = { x: event.x, y: event.y }
+
+            // CursorOverlay.handle never throws.
+            if (this.overlay) this.overlay.handle(event)
         }
     }
 
