@@ -2,6 +2,7 @@ from util.pyvisauto import Region, FindFailed
 from random import randint, choice
 
 import nav.nodes as nodes
+import nav.page_path as page_path
 import util.kca as kca_u
 from util.logger import Log
 
@@ -306,6 +307,20 @@ class NavigateList(object):
         # logic that fires off the series of _change_page method calls to
         # navigate to the desired target page from the current page
 
+        if op_mode != cls.OP_MODE_QUEST and target_page != current_page:
+            # Fewest clicks over every button of the bar (page_path models the
+            # same bar behaviour the greedy walk below assumes).
+            kind = (
+                page_path.THREE_DIGIT
+                if op_mode == cls.OP_MODE_EQUIPMENT_SHIP
+                else page_path.FIVE_DIGIT
+            )
+            for button in page_path.shortest_path(
+                kind, page_count, current_page, target_page
+            ):
+                cls._change_page(button, op_mode)
+            current_page = target_page
+
         if op_mode == cls.OP_MODE_EQUIPMENT_SHIP:
             # no "first", "last" button in equipment ship list, 3 digits at once only, use 1, 2, 3 in _change_page
             while target_page != current_page:
@@ -403,7 +418,8 @@ class NavigateList(object):
         else:
             Region(x_start, y_start, 10, 15).click()
 
-        kca_u.kca.sleep(0.5)
+        if not kca_u.kca.clicks_paced_by_driver:
+            kca_u.kca.sleep(0.5)
 
 
 navigate = Navigate()

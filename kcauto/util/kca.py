@@ -387,12 +387,21 @@ class Kca(object):
 
         Log.log_debug_1(f"Clicking region: {region} with pad: {pad}")
 
-        self.sleep()
+        paced = self.clicks_paced_by_driver
+        if not paced:
+            self.sleep()
 
         r = coordinate_system.coor.get_region(region)
         self.interaction.click(r, pad)
 
-        self.sleep()
+        if not paced:
+            self.sleep()
+
+    @property
+    def clicks_paced_by_driver(self):
+        """True when the interaction driver waits after each click itself."""
+        driver = getattr(self.interaction, "driver", None)
+        return bool(getattr(driver, "paces_clicks", False))
 
     def scroll(self, region, pad=(0, 0, 0, 0), *, direction, amount=1):
         """Helper method that scrolls a passed in region. The pad parameter
