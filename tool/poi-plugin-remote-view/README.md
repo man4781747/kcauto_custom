@@ -39,19 +39,34 @@ On Linux you can also open it from a terminal without printing the token:
 xdg-open "http://127.0.0.1:38600/?token=$(grep -A3 'remoteView:' ~/.config/poi/config.cson | grep -oP "token:\s*'\K[0-9a-f]+")"
 ```
 
-The viewer page opens in **read-only** mode: it only shows the screen and
-sends nothing to the game. Untick *read-only* to click, drag and scroll on the
-image; *send hover* controls whether plain mouse movement is sent as well.
+The page has three columns: settings on the left, the game screen in the
+middle and kcauto's action list on the right (on a narrow window they stack).
+The UI is in Traditional Chinese.
 
-Input from the browser drives the same game kcauto drives. Stay in read-only
-mode while kcauto is running.
+The page always opens in **只看** (view only) mode: it only shows the screen
+and sends nothing to the game. Switch to **操作** to click, drag and scroll on
+the image; *也送出滑鼠移動* controls whether plain mouse movement is sent as
+well. Input from the browser drives the same game kcauto drives, so stay in 只看
+while kcauto is running.
+
+*畫面透明度* fades the game screen (0–100 %) without fading the marks drawn on
+top, so the targets stand out. The page remembers it, and the mark switches,
+in the browser's localStorage.
+
+`/log?token=...` is the same feed without the game screen: a searchable table
+with filters (全部 / 點擊 / 尋找 / 只看失敗), *暫停捲動* to hold the list still,
+and a detail pane (asset, region, match, click point, timing) with a sketch of
+where on the screen it was. It never opens `/stream`, so it costs poi nothing
+to keep open. Each page links to the other.
 
 ## What kcauto is doing
 
 The viewer draws kcauto's current target on top of the stream and lists recent
-actions on the right (*activity list* toggles the list, *show targets* the
-drawing). The line under the toolbar shows the current module and the last
-thing kcauto did.
+actions on the right, grouped by module. The bar above the screen shows the
+current module, the last thing kcauto did, its result and how long the module
+has been running. *畫面標記* switches each kind of mark on or off. In the list,
+a check's end updates its start row, and the poi command that carries out a
+kcauto click or drag joins that row (result 完成 / 失敗 with the time poi took).
 
 | Mark | Meaning |
 |------|---------|
@@ -62,7 +77,8 @@ thing kcauto did.
 | Orange dot | Where the pointer was last sent. |
 | Cyan ripple | A click from this viewer page. |
 
-Hover over a row in the list to highlight its region again.
+Hover over a row in the list to highlight its region again. Mouse movement
+(hover) rows are hidden unless *滑鼠移動* is ticked.
 
 The data comes over a WebSocket (`/ws`) from two sources:
 
