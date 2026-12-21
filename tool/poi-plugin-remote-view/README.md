@@ -46,6 +46,37 @@ image; *send hover* controls whether plain mouse movement is sent as well.
 Input from the browser drives the same game kcauto drives. Stay in read-only
 mode while kcauto is running.
 
+## What kcauto is doing
+
+The viewer draws kcauto's current target on top of the stream and lists recent
+actions on the right (*activity list* toggles the list, *show targets* the
+drawing). The line under the toolbar shows the current module and the last
+thing kcauto did.
+
+| Mark | Meaning |
+|------|---------|
+| Dashed yellow box | kcauto is waiting for the named asset in that region. |
+| Green / red box | The asset was found (solid green box = the match) / not found. |
+| Blue cross, box or arrow | kcauto is about to click / drag there. |
+| Orange cross, then ripple | The click or drag poi is performing, labelled with kcauto's target. |
+| Orange dot | Where the pointer was last sent. |
+| Cyan ripple | A click from this viewer page. |
+
+Hover over a row in the list to highlight its region again.
+
+The data comes over a WebSocket (`/ws`) from two sources:
+
+- **poi input**: the plugin wraps `poi-plugin-interaction`'s command handler
+  inside poi and reports every click, hover, drag and scroll kcauto sends on
+  38591. Commands pass through unchanged; nothing connects to 38591.
+- **kcauto intent**: `kcauto/util/activity_reporter.py` reports asset names,
+  search regions, results and module changes to `POST /api/activity`. It reads
+  the token from poi's `config.cson`, sends at most 5 batched requests a second,
+  drops repeats of the same event within a second, and goes quiet for 30 s when
+  the plugin does not answer. Set `KCAUTO_ACTIVITY=0` to turn it off;
+  `KCAUTO_ACTIVITY_URL` and `KCAUTO_ACTIVITY_TOKEN` override the address and
+  token.
+
 ## Settings
 
 All settings live in the plugin panel and are stored in poi's config under
@@ -91,6 +122,8 @@ the same coordinates kcauto uses.
 | GET    | `/snapshot.jpg` | One JPEG frame. |
 | GET    | `/api/status`   | `{"status", "viewers", "frames", "lastError"}` |
 | POST   | `/api/input`    | Sends mouse input. Body: one event or an array of events. Answers `{"ok": true}`. |
+| POST   | `/api/activity` | Reports what kcauto is doing (see below). Answers `{"ok": true, "kept": n}`. |
+| GET    | `/ws`           | WebSocket activity feed. Token in `?token=`. Sends `{"type": "hello", "module", "backlog"}`, then `{"type": "activity", "event"}`. At most 8 clients. |
 
 Input events, applied in order:
 
@@ -112,6 +145,17 @@ curl -o shot.jpg -H "Authorization: Bearer $TOKEN" http://127.0.0.1:38600/snapsh
 curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
      -d '{"type": "click", "x": 600, "y": 360}' http://127.0.0.1:38600/api/input
 ```
+
+Activity events (`POST /api/activity`, one object or an array of up to 50):
+
+| Field | Notes |
+|-------|-------|
+| `type` | `find`, `exists`, `wait`, `wait_vanish`, `click`, `hover`, `drag`, `scroll`, `module` or `note`. Other types are dropped. |
+| `asset`, `name`, `text` | Labels; cut to 300 characters. |
+| `region`, `match` | `{"x", "y", "w", "h"}` in game coordinates. |
+| `target`, `end` | `{"x", "y"}`: click point, drag end. |
+| `result`, `cached` | Booleans. |
+| `phase`, `ms` | `start` / `end` of a wait, and how long it took. |
 
 ## Known limits
 

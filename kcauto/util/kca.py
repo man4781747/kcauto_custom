@@ -38,6 +38,7 @@ from util.exceptions import ChromeCrashException
 from util.logger import Log
 from util.poi_client import PoiClientError
 from util.interaction_backend import InteractionBackend
+from util.activity_reporter import report_activity
 
 import asyncio
 from pyppeteer import connect
@@ -270,6 +271,7 @@ class Kca(object):
         asset_split = asset.split("|")
         return os.path.join(self.ASSETS_FOLDER, *asset_split)
 
+    @report_activity("find")
     def find(self, region, asset, similarity=DEFAULT, cached=False):
         """Wrapper method for finding an asset on-screen.
 
@@ -307,6 +309,7 @@ class Kca(object):
         r = coordinate_system.coor.get_region(region)
         return r.find_all(self._create_asset_path(asset), similarity, cached)
 
+    @report_activity("exists")
     def exists(self, region, asset, similarity=DEFAULT, cached=False):
         """Wrapper method for reporting whether an asset exists on-screen.
 
@@ -325,6 +328,7 @@ class Kca(object):
         r = coordinate_system.coor.get_region(region)
         return r.exists(self._create_asset_path(asset), similarity, cached)
 
+    @report_activity("wait")
     def wait(self, region, asset, wait=30, similarity=DEFAULT):
         """Wrapper method for waiting for an asset to exist on-screen.
 
@@ -343,6 +347,7 @@ class Kca(object):
         r.SCAN_RATE = 0.5  # slow down SCAN_RATE to 0.5 for lower CPU usage
         return r.wait(self._create_asset_path(asset), wait, similarity)
 
+    @report_activity("wait_vanish")
     def wait_vanish(self, region, asset, wait=30, similiarity=DEFAULT):
         """Wrapper method for waiting for an asset to no longer exist
         on-screen.
@@ -379,6 +384,7 @@ class Kca(object):
 
         self.sleep()
 
+    @report_activity("click")
     def click(self, region, pad=(0, 0, 0, 0)):
         """Helper method that clicks a passed in region. The pad parameter
         allows for further tweaking of the valid click region.
@@ -761,6 +767,7 @@ class Kca(object):
 
         return self.poll_until(stable, timeout, scan_rate=0)
 
+    @report_activity("drag")
     def drag(self, start_region, end_region, pad=(0, 0, 0, 0)):
         """Helper method that clicks a passed in region. The pad parameter
         allows for further tweaking of the valid click region.
