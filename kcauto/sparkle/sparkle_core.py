@@ -8,6 +8,8 @@ One step per kca_loop, so expeditions coming home are handled in between:
     (repair.repair_ships_now, when the repair module has it);
   - otherwise fleet 1 is made up (target + escorts, with their equipment) when needed,
     resupplied, and sails to 1-1 once, fighting the night battle at every node.
+    Before the sortie the quest module turns in and takes the sortie quests 1-1 can
+    progress, when it is due (first sortie, daily reset, a tracked quest due).
 The choices are made by sparkle.planner; this module only reads the game and drives it.
 """
 
@@ -21,11 +23,13 @@ import config.config_core as cfg
 import fleet.fleet_core as flt
 import fleet_switcher.fleet_switcher_core as fsw
 import nav.nav as nav
+import quest.quest_core as qst
 import repair.repair_core as rep
 import resupply.resupply_core as res
 import ships.equipment_core as equ
 import ships.ships_core as shp
-from constants import COMBAT_CONFIG
+import stats.stats_core as sts
+from constants import COMBAT_CONFIG, CONTEXT_SORTIE
 from fleet.fleet import Fleet
 from kca_enums.damage_states import DamageStateEnum
 from kca_enums.fleet import FleetEnum
@@ -52,6 +56,7 @@ class SparkleCore(object):
         # production ids of the sparkle ships that left fleet 1 damaged, to repair next step
         self.repair_ids = set()
         self.sorties = 0
+        self.quests_checked = False
 
     # ───────────── entry point ─────────────
 
@@ -61,7 +66,10 @@ class SparkleCore(object):
 
     def run(self) -> bool:
         """One sparkle step. True when the game was touched."""
-        if not self.enabled or datetime.now() < self.next_check:
+        if not self.enabled:
+            self._release_quests()
+            return False
+        if datetime.now() < self.next_check:
             return False
         if com.combat.enabled and com.combat.time_to_sortie:
             return False  # the combat module goes first; it may need fleet 1
@@ -84,6 +92,7 @@ class SparkleCore(object):
             # Everything is sparkled: the ships sparkle put in fleet 1 give their equipment back.
             if self._unload_leaving(fleet, set()):
                 return True
+            self._release_quests()
             Log.log_msg("Sparkle: no destroyer needs sparkle now.")
             self.next_check = datetime.now() + IDLE_WAIT
             return False
@@ -332,6 +341,39 @@ class SparkleCore(object):
         nav.navigate.to("home")
         return True
 
+    # ───────────── quests ─────────────
+
+    def _manage_quests(self):
+        """
+        Turn in done quests and take the sortie quests 1-1 can progress, with the quest
+        module's own rules (expedition quests stay, the quest slot limit holds). Runs on
+        the first sparkle sortie and then when the quest module says a check is due.
+        The sortie quests left active are kept through the expedition checks.
+        Needs the 1-1 sortie settings in place (sortie queue, map data, fleet 1).
+        """
+        quest = qst.quest
+        if not quest.enabled:
+            return
+        if self.quests_checked and not quest.need_to_check(None):
+            return
+        quest.goto()
+        quest.manage_quests(CONTEXT_SORTIE, fast_check=False)
+        sts.stats.quest.times_checked += 1
+        self.quests_checked = True
+        quest.keep_active_ids = {
+            q.quest_id for q in quest.active_quest_list if q.category.is_sortie()
+        }
+        if quest.keep_active_ids:
+            Log.log_msg(
+                "Sparkle: sortie quests kept active: "
+                + ", ".join(q.name for q in quest.active_quest_list if q.quest_id in quest.keep_active_ids)
+            )
+
+    def _release_quests(self):
+        """No more sparkle sorties for now: the quest module may deactivate them again."""
+        qst.quest.keep_active_ids = set()
+        self.quests_checked = False
+
     # ───────────── resupply and sortie ─────────────
 
     def _resupply(self):
@@ -352,6 +394,7 @@ class SparkleCore(object):
         saved_lbas = lbas.lbas.enabled
         saved_enabled = com.combat.enabled
         saved_next = com.combat.next_sortie_time
+        saved_queue = list(com.combat.get_sortie_queue())
         try:
             combat_cfg._enabled = True  # fleets.combat_fleets reads it
             combat_cfg.sortie_map = SPARKLE_MAP
@@ -363,6 +406,8 @@ class SparkleCore(object):
             combat_cfg.node_night_battles = [
                 f"{name}:True" for name in com.combat.map_data.nodes
             ]
+            com.combat.set_sortie_queue([combat_cfg.sortie_map])  # quests read it
+            self._manage_quests()
             com.combat.goto()
             return bool(com.combat.conduct_sortie())
         finally:
@@ -371,6 +416,7 @@ class SparkleCore(object):
             lbas.lbas.enabled = saved_lbas
             com.combat.enabled = saved_enabled
             com.combat.next_sortie_time = saved_next
+            com.combat.set_sortie_queue(saved_queue)
 
 
 sparkle = SparkleCore()

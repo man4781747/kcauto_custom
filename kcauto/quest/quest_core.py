@@ -56,6 +56,9 @@ class QuestCore(CoreBase):
     module_display_name = "Quest"
     quest_reset_time = datetime.now()
     max_quests = None
+    # Quest ids kept active whatever the context (the sparkle module sorties to 1-1
+    # between expeditions and keeps the sortie quests it can progress there).
+    keep_active_ids = set()
     quest_priority_library: dict[int, list[Quest]] = {}
     is_quest_dom_cache_dirty = True
     _quest_dom_cache = None
@@ -249,6 +252,9 @@ class QuestCore(CoreBase):
                     if context != CONTEXT_EXPEDITION and self._is_relevent_quest(
                         quest, context=CONTEXT_EXPEDITION
                     ):
+                        deactivate_needed = False
+                    elif quest.quest_id in self.keep_active_ids:
+                        Log.log_msg(f"Quest {quest.name} kept active for sparkle.")
                         deactivate_needed = False
 
                 if deactivate_needed == True:
