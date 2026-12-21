@@ -6,7 +6,6 @@ Profiles are written in ``configs/ship_rotation_profiles.json`` (see README.md).
 
 from typing import Optional
 
-import api.api_core as api
 import combat.combat_core as com
 import config.config_core as cfg
 import fleet.fleet_core as flt
@@ -15,7 +14,6 @@ import ships.ships_core as shp
 import nav.nav as nav
 from fleet.fleet import Fleet
 from kca_enums.fleet import FleetEnum
-from kca_enums.kcsapi_paths import KCSAPIEnum
 from ship_rotation import engine
 from util.json_data import JsonData
 from util.logger import Log
@@ -65,8 +63,7 @@ class ShipRotationCore(object):
 
     def on_switched(self):
         """Call after the fleet was switched: update what the bot knows, and check the next sortie."""
-        nav.navigate.to("refresh_home")
-        api.api.update_from_api({KCSAPIEnum.PORT})
+        nav.navigate.to("refresh_home")  # waits for and processes the new PORT data itself
         # other ships mean the next sortie may be possible now
         com.combat.set_next_sortie_time(override=True)
 

@@ -79,6 +79,11 @@ class CombatCore(CoreBase):
     BOSS_SCREEN_TIMEOUT = 20
     BOSS_SCREEN_STABLE_SECONDS = 1.5
     BOSS_SCREEN_STABLE_RATIO = 0.001
+    # Between nodes: look at the screen once no game API came for this long
+    # (was 5 s, which every node waited out at least twice).
+    NODE_API_QUIET_SECONDS = 1
+    BOSS_SCREEN_PROMPT = "prompt"  # next.png or the night battle prompt
+    BOSS_SCREEN_STILL = "still"  # the boss dialogue, waiting for a click
     MAP_NODE = 0
     RANKENUM = 1
     GIMMICK_CLEAR_REMAINING = "clear_remaining"
@@ -422,11 +427,7 @@ class CombatCore(CoreBase):
                 self.combat_nodes_run.append(self.current_node)
 
                 if self.current_node.boss_node or self.boss_api:
-                    self._wait_boss_screen()
-                    kca_u.kca.sleep(1, 1)  # 1-2 s, like a person reading the screen
-                    if not kca_u.kca.exists("lower_right_corner", "global|next.png"):
-                        Log.log_msg("Dismissing boss dialogue.")
-                        kca_u.kca.r["center"].click()
+                    self._handle_boss_screen()
 
                 while not kca_u.kca.exists("lower_right_corner", "global|next.png"):
                     if kca_u.kca.exists("kc", "global|combat_nb_fight.png"):
@@ -459,6 +460,7 @@ class CombatCore(CoreBase):
                     or kca_u.kca.exists("kc", "combat|combat_retreat.png")
                 ):
                     kca_u.kca.r["combat_click"].click()
+                    kca_u.kca.sleep(0.3, 0.5)  # 0.3-0.8 s between clicks, like a person
 
                 if kca_u.kca.exists("lower", "combat|fcf_retreat_ship.png"):
                     Log.log_error("FCF prompt is not supported yet. T^T")
@@ -534,7 +536,7 @@ class CombatCore(CoreBase):
                     | self.MAP_API,
                     process_all=False,
                     needed_all=False,
-                    timeout=5,
+                    timeout=self.NODE_API_QUIET_SECONDS,
                 )
 
             if kca_u.kca.exists("kc", "combat|compass.png"):
@@ -630,6 +632,24 @@ class CombatCore(CoreBase):
         kca_u.kca.r["lbas"].hover()
         return formation
 
+    def _handle_boss_screen(self):
+        """Boss node: dismiss the boss dialogue if it shows; leave the result
+        and the night battle prompt to the code after."""
+        screen = self._wait_boss_screen()
+        if screen == self.BOSS_SCREEN_PROMPT:
+            return
+        if screen == self.BOSS_SCREEN_STILL:
+            kca_u.kca.sleep(1, 1)  # 1-2 s, like a person reading the dialogue
+        if not self._boss_screen_has_prompt():  # never click on a prompt
+            Log.log_msg("Dismissing boss dialogue.")
+            kca_u.kca.r["center"].click()
+
+    def _boss_screen_has_prompt(self):
+        kca = kca_u.kca
+        return kca.exists("lower_right_corner", "global|next.png") or kca.exists(
+            "kc", "global|combat_nb_fight.png"
+        )
+
     def _wait_boss_screen(self):
         """Poll the boss battle screen until the result (next.png) or the
         night battle prompt shows, or the screen stays still for
@@ -638,15 +658,14 @@ class CombatCore(CoreBase):
         sortie goes on as before.
 
         Returns:
-            bool: True when the screen was ready, False on timeout.
+            BOSS_SCREEN_PROMPT, BOSS_SCREEN_STILL, or None on timeout.
         """
         kca = kca_u.kca
-        state = {"last": None, "still_since": None}
+        state = {"last": None, "still_since": None, "screen": None}
 
         def ready():
-            if kca.exists("lower_right_corner", "global|next.png") or kca.exists(
-                "kc", "global|combat_nb_fight.png"
-            ):
+            if self._boss_screen_has_prompt():
+                state["screen"] = self.BOSS_SCREEN_PROMPT
                 return True
             now = time.monotonic()
             snap = kca.snapshot("kc")
@@ -657,16 +676,19 @@ class CombatCore(CoreBase):
             ):
                 if state["still_since"] is None:
                     state["still_since"] = now
-                return now - state["still_since"] >= self.BOSS_SCREEN_STABLE_SECONDS
+                if now - state["still_since"] >= self.BOSS_SCREEN_STABLE_SECONDS:
+                    state["screen"] = self.BOSS_SCREEN_STILL
+                    return True
+                return False
             state["still_since"] = None
             return False
 
         if kca.poll_until(ready, self.BOSS_SCREEN_TIMEOUT):
-            return True
+            return state["screen"]
         Log.log_warn(
             f"Boss node screen not ready after {self.BOSS_SCREEN_TIMEOUT}s; going on."
         )
-        return False
+        return None
 
     def _resolve_night_battle_prompt(self):
         Log.log_debug_1("Resolve night battle prompt.")
